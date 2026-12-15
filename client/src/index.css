@@ -1,68 +1,104 @@
 :root {
+  color-scheme: dark;
   font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
   line-height: 1.5;
   font-weight: 400;
-
-  color-scheme: light dark;
-  color: rgba(255, 255, 255, 0.87);
-  background-color: #242424;
-
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-a:hover {
-  color: #535bf2;
-}
-
-body {
-  margin: 0;
-  display: flex;
-  place-items: center;
-  min-width: 320px;
-  min-height: 100vh;
-}
-
-h1 {
-  font-size: 3.2em;
-  line-height: 1.1;
-}
-
-button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  background-color: #1a1a1a;
-  cursor: pointer;
-  transition: border-color 0.25s;
-}
-button:hover {
-  border-color: #646cff;
-}
-button:focus,
-button:focus-visible {
-  outline: 4px auto -webkit-focus-ring-color;
+  --bg: #1c1e22;
+  --text: #f4f5f7;
+  --muted: #c7c8d1;
+  --link: #c9d4ff;
+  --error: #ffb3b8;
+  --focus: #ffd166;
+  --border: #a1a3b0;
+  --series-median: #7dd3fc;
+  --series-average: #fde68a;
+  --series-highlight: #f9a8d4;
+  --tooltip-bg: #2c3038;
+  --tooltip-text: #f4f5f7;
+  --holder-0: #e49d8b;
+  --holder-1: #f4c47b;
+  --holder-2: #f4f47b;
+  --holder-3: #c4f47b;
+  --holder-4: #93f47b;
+  --holder-5: #7bf493;
+  --holder-6: #7bf4c4;
+  --holder-7: #7bf4f4;
+  --holder-8: #7bc4f4;
+  --holder-9: #e48be4;
+  color: var(--text);
+  background-color: var(--bg);
 }
 
 @media (prefers-color-scheme: light) {
   :root {
-    color: #213547;
-    background-color: #ffffff;
+    color-scheme: light;
+    --bg: #ffffff;
+    --text: #1a1c1f;
+    --muted: #3f4654;
+    --link: #1e3a8a;
+    --error: #9f1239;
+    --focus: #1d4ed8;
+    --border: #5c6573;
+    --series-median: #075985;
+    --series-average: #92400e;
+    --series-highlight: #9d174d;
+    --tooltip-bg: #1f2937;
+    --tooltip-text: #f8fafc;
+    --holder-0: #841f1f;
+    --holder-1: #84471f;
+    --holder-2: #84701f;
+    --holder-3: #1f7084;
+    --holder-4: #14458f;
+    --holder-5: #0c0c97;
+    --holder-6: #440c97;
+    --holder-7: #701f84;
+    --holder-8: #841f70;
+    --holder-9: #841f47;
+    color: var(--text);
+    background-color: var(--bg);
   }
-  a:hover {
-    color: #747bff;
-  }
-  button {
-    background-color: #f9f9f9;
-  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+h1,
+h2 {
+  line-height: 1.2;
+  font-weight: 650;
+}
+
+h1 {
+  font-size: 2rem;
+  margin: 0 0 0.75rem;
+}
+
+h2 {
+  font-size: 1.25rem;
+  margin: 0 0 0.5rem;
 }

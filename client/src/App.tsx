@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { LineChart, Line, XAxis, YAxis, Tooltip } from "recharts";
+import { LineChart, Line, ResponsiveContainer, XAxis, YAxis, Tooltip } from "recharts";
 import { formatDate } from "../../shared/datetime.ts";
 import {
   amountRangeState,
@@ -7,17 +7,40 @@ import {
   filterAction,
   filterAddresses,
   formatTokenAmount,
-  getColorFromAddress,
   getSupply,
   initialSelection,
   parseOptionalAmount,
   sortAddresses,
   topHolderEntries,
+  type ChartRow,
   type HolderEntry,
 } from "../../shared/stats.ts";
 import type { Holders } from "../../shared/types.ts";
+import {
+  CHART_KEYBOARD_HELP,
+  chartDescription,
+  plottedSeries,
+  SELECT_KEYBOARD_HELP,
+  summarizeSeries,
+} from "./chartText.ts";
+import "./App.css";
 
 const SELECTABLE_TOKENS = ["ellis", "parry"];
+const HOLDER_COLORS = 10;
+
+const axisTick = { fill: "var(--muted)", fontSize: 12 };
+
+function tokenHref(token: string, highlight: string): string {
+  const params = new URLSearchParams();
+  params.set("token", token);
+  if (highlight) params.set("highlight", highlight);
+  return `?${params.toString()}`;
+}
+
+function seriesStroke(address: string, index: number, highlight: string): string {
+  if (address === highlight) return "var(--series-highlight)";
+  return `var(--holder-${index % HOLDER_COLORS})`;
+}
 
 const CustomTooltip = ({
   active,
@@ -30,39 +53,24 @@ const CustomTooltip = ({
 }) => {
   if (active && payload && payload.length) {
     const sortedPayload = topHolderEntries(payload);
-
     const medianEntry = payload.find((entry) => entry.dataKey === "median");
     const averageEntry = payload.find((entry) => entry.dataKey === "average");
+    const summaryLine = (entry: HolderEntry, name: string) => (
+      <p key={name}>
+        <span className="swatch" style={{ background: entry.color }} />
+        {`${name}: ${formatTokenAmount(Number(entry.value))}`}
+      </p>
+    );
 
     return (
-      <div
-        className="custom-tooltip"
-        style={{
-          backgroundColor: "#333",
-          color: "#fff",
-          padding: "10px",
-          borderRadius: "5px",
-        }}
-      >
-        <p className="label">{`Time: ${formatDate(
-          new Date(label ?? ""),
-          "dd.MM.yyyy HH:mm:ss"
-        )}`}</p>
-        {medianEntry && (
-          <p
-            className="intro"
-            style={{ color: medianEntry.color }}
-          >{`Median: ${formatTokenAmount(Number(medianEntry.value))}`}</p>
-        )}
-        {averageEntry && (
-          <p
-            className="intro"
-            style={{ color: averageEntry.color }}
-          >{`Average: ${formatTokenAmount(Number(averageEntry.value))}`}</p>
-        )}
-        <h3>Biggest selected holders</h3>
+      <div className="chart-tooltip" role="status" aria-live="polite">
+        <p>{`Time: ${formatDate(new Date(label ?? ""), "dd.MM.yyyy HH:mm:ss")}`}</p>
+        {medianEntry && summaryLine(medianEntry, "Median")}
+        {averageEntry && summaryLine(averageEntry, "Average")}
+        <p>Biggest selected holders</p>
         {sortedPayload.map((entry, index) => (
-          <p key={`item-${index}`} style={{ color: entry.color }}>
+          <p key={`${entry.dataKey ?? index}`}>
+            <span className="swatch" style={{ background: entry.color }} />
             {`${index + 1}. ${entry.name}: ${formatTokenAmount(Number(entry.value))}`}
           </p>
         ))}
@@ -75,13 +83,22 @@ const CustomTooltip = ({
 
 const App = () => {
   const [data, setData] = useState<Holders>();
-  const [chartData, setChartData] = useState<ReturnType<typeof buildChartData>>();
+  const [chartData, setChartData] = useState<ChartRow[]>();
   const [selectedAddresses, setSelectedAddresses] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
   const urlParams = new URLSearchParams(globalThis.location.search);
   const highlightedAddress = (urlParams.get("highlight") ?? "").trim();
   const selectedToken = (urlParams.get("token") ?? "parry").trim().toLowerCase();
   const tokenIsKnown = SELECTABLE_TOKENS.includes(selectedToken);
+  const [requestToken, setRequestToken] = useState(selectedToken);
+  if (requestToken !== selectedToken) {
+    setRequestToken(selectedToken);
+    setData(undefined);
+    setChartData(undefined);
+    setSelectedAddresses([]);
+    setLoadError("");
+  }
+  const loading = tokenIsKnown && !data && !loadError;
   const [showMedian, setShowMedian] = useState<boolean>(true);
   const [showAverage, setShowAverage] = useState<boolean>(true);
 
@@ -93,6 +110,13 @@ const App = () => {
   const appliedFilter = useRef({ min: "", max: "" });
   const validation = amountRangeState(minAmount, maxAmount);
   const errorMessage = validation.message;
+  const amountDescribedBy = errorMessage ? "amount-error" : undefined;
+
+  useEffect(() => {
+    document.title = tokenIsKnown
+      ? `${selectedToken.toUpperCase()} holders`
+      : "Unknown token";
+  }, [selectedToken, tokenIsKnown]);
 
   useEffect(() => {
     if (!tokenIsKnown) return;
@@ -160,200 +184,315 @@ const App = () => {
     };
   }, [minAmount, maxAmount, filterByMax, errorMessage, data, highlightedAddress]);
 
+  const description = chartDescription({
+    token: selectedToken,
+    start: data?.startTimestamp,
+    end: data?.endTimestamp,
+    snapshotCount: chartData?.length ?? 0,
+    selectedCount: selectedAddresses.length,
+    showMedian,
+    showAverage,
+  });
+  const series = plottedSeries({
+    showMedian,
+    showAverage,
+    addresses: selectedAddresses,
+  });
+  const tableRows = chartData ? summarizeSeries(chartData, series) : [];
+
   if (!tokenIsKnown) {
     return (
-      <div style={{ padding: "20px" }}>
-        <h1>Invalid token selected</h1>
-        <p>
-          The token you are trying to access is not available. Please select a
-          valid token from the following list:
-        </p>
-        <ul>
-          {SELECTABLE_TOKENS.map((token) => (
-            <li key={token}>
-              <a href={`?token=${token}`}>{token.toUpperCase()}</a>
-            </li>
-          ))}
-        </ul>
-      </div>
+      <main className="page">
+        <h1>Unknown token</h1>
+        <p>Choose one of the tokens this page can chart.</p>
+        <nav className="token-nav" aria-label="Token">
+          <ul>
+            {SELECTABLE_TOKENS.map((token) => (
+              <li key={token}>
+                <a href={`?token=${token}`}>{token.toUpperCase()}</a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </main>
     );
   }
 
   return (
-    <div style={{ padding: "20px" }}>
-      <h1>{selectedToken.toUpperCase()} holders</h1>
-      {loadError && <p>{loadError}</p>}
-
-      <div style={{ marginBottom: "20px" }}>
-        <label style={{ display: "block", marginBottom: "5px" }}>
-          <input
-            type="checkbox"
-            checked={showMedian}
-            onChange={() => setShowMedian(!showMedian)}
-            style={{ marginRight: "10px" }}
-          />
-          Show Median
-        </label>
-        <label style={{ display: "block", marginBottom: "5px" }}>
-          <input
-            type="checkbox"
-            checked={showAverage}
-            onChange={() => setShowAverage(!showAverage)}
-            style={{ marginRight: "10px" }}
-          />
-          Show Average
-        </label>
-      </div>
-
-      <div style={{ marginBottom: "20px" }}>
-        <label>
-          Minimum amount:
-          <input
-            type="text"
-            value={minAmount}
-            onChange={(e) => {
-              setMinAmount(e.target.value);
-            }}
-            style={{
-              marginLeft: "10px",
-              marginRight: "20px",
-              border: validation.minInvalid ? "1px solid red" : "1px solid #ccc",
-            }}
-          />
-        </label>
-        <label>
-          Maximum amount:
-          <input
-            type="text"
-            value={maxAmount}
-            onChange={(e) => {
-              setMaxAmount(e.target.value);
-            }}
-            style={{
-              marginLeft: "10px",
-              border: validation.maxInvalid ? "1px solid red" : "1px solid #ccc",
-            }}
-          />
-        </label>
-        {errorMessage && (
-          <span style={{ color: "red", marginLeft: "10px" }}>
-            {errorMessage}
-          </span>
-        )}
-      </div>
-      <div style={{ marginBottom: "20px" }}>
-        <label>
-          <input
-            type="checkbox"
-            checked={filterByMax}
-            onChange={() => setFilterByMax(!filterByMax)}
-            style={{ marginRight: "10px" }}
-          />
-          Filter by maxHoldings (if not checked, filter by current holdings)
-        </label>
-        <p style={{ fontSize: "12px", color: "#555", marginTop: "5px" }}>
-          If this box is checked, addresses are filtered using their maxHoldings
-          values. Otherwise, their current holdings are used.
-        </p>
-      </div>
-
-      {data && (
-        <>
-          <p>
-            Selected Addresses: ({selectedAddresses.length} out of{" "}
-            {Object.keys(data.accounts).length})
+    <>
+      <a className="skip-link" href="#balance-history">
+        Skip to chart
+      </a>
+      <main className="page">
+        <h1>{selectedToken.toUpperCase()} holders</h1>
+        <nav className="token-nav" aria-label="Token">
+          <ul>
+            {SELECTABLE_TOKENS.map((token) => (
+              <li key={token}>
+                <a
+                  href={tokenHref(token, highlightedAddress)}
+                  aria-current={token === selectedToken ? "page" : undefined}
+                >
+                  {token.toUpperCase()}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        {loading && !loadError && <p role="status">Loading holder file…</p>}
+        {loadError && (
+          <p className="form-error" role="alert">
+            {loadError}
           </p>
-          <select
-            multiple
-            onChange={(e) => {
-              const selected = Array.from(e.target.selectedOptions).map(
-                (option) => option.value
-              );
-              setSelectedAddresses(selected);
-            }}
-            style={{
-              width: "600px",
-              height: "300px",
-              padding: "10px",
-              border: "1px solid #ccc",
-              borderRadius: "4px",
-              fontSize: "14px",
-              overflowY: "scroll",
-            }}
-            value={selectedAddresses}
-          >
-            {sortAddresses(data.accounts).map((address, index) => {
+        )}
+
+        <fieldset className="checks">
+          <legend>Chart lines</legend>
+          <label>
+            <input
+              type="checkbox"
+              checked={showMedian}
+              onChange={() => setShowMedian(!showMedian)}
+            />
+            Show median
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={showAverage}
+              onChange={() => setShowAverage(!showAverage)}
+            />
+            Show average
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Amount filter</legend>
+          <div className="amount-fields">
+            <label htmlFor="min-amount">
+              Minimum amount
+              <input
+                id="min-amount"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                spellCheck={false}
+                value={minAmount}
+                aria-invalid={validation.minInvalid}
+                aria-describedby={amountDescribedBy}
+                onChange={(event) => {
+                  setMinAmount(event.target.value);
+                }}
+              />
+            </label>
+            <label htmlFor="max-amount">
+              Maximum amount
+              <input
+                id="max-amount"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                spellCheck={false}
+                value={maxAmount}
+                aria-invalid={validation.maxInvalid}
+                aria-describedby={amountDescribedBy}
+                onChange={(event) => {
+                  setMaxAmount(event.target.value);
+                }}
+              />
+            </label>
+          </div>
+          {errorMessage && (
+            <p id="amount-error" className="form-error" role="alert">
+              {errorMessage}
+            </p>
+          )}
+          <label className="filter-option">
+            <input
+              type="checkbox"
+              checked={filterByMax}
+              aria-describedby="filter-hint"
+              onChange={() => setFilterByMax(!filterByMax)}
+            />
+            Filter by maximum holdings
+          </label>
+          <p id="filter-hint" className="hint">
+            When this is checked, addresses are filtered by their highest balance.
+            Otherwise their current balance is used. Leave a field empty for no bound.
+          </p>
+        </fieldset>
+
+        {data && (
+          <div className="holders">
+            <label htmlFor="holders">Holder addresses</label>
+            <p id="holders-count">
+              Selected addresses: {selectedAddresses.length} out of{" "}
+              {Object.keys(data.accounts).length}.
+            </p>
+            <p id="holders-help" className="hint">
+              {SELECT_KEYBOARD_HELP}
+            </p>
+            <select
+              id="holders"
+              multiple
+              aria-describedby="holders-count holders-help"
+              value={selectedAddresses}
+              onChange={(event) => {
+                const selected = Array.from(event.target.selectedOptions).map(
+                  (option) => option.value,
+                );
+                setSelectedAddresses(selected);
+              }}
+            >
+              {sortAddresses(data.accounts).map((address, index) => {
                 const { maxHoldings = 0, now = 0 } = data.accounts[address];
                 return (
                   <option key={address} value={address}>
                     {index + 1}: {address}{" "}
                     {`(${formatTokenAmount(now)}${
-                      now !== maxHoldings
-                        ? ", max " + formatTokenAmount(maxHoldings)
-                        : ""
+                      now !== maxHoldings ? ", max " + formatTokenAmount(maxHoldings) : ""
                     }) ${((now * 100) / getSupply(selectedToken)).toFixed(1)}%`}
                   </option>
                 );
               })}
-          </select>
-        </>
-      )}
+            </select>
+          </div>
+        )}
 
-      {chartData && (
-        <div
-          style={{
-            marginTop: "20px",
-            display: "flex",
-            justifyContent: "center",
-            padding: "20px",
-          }}
-        >
-          <LineChart width={1100} height={700} data={chartData}>
-            <XAxis
-              dataKey="timestamp"
-              tickFormatter={(tick) => formatDate(new Date(tick), "dd.MM.")}
-              minTickGap={40}
-            />
-            <YAxis
-              tickFormatter={(tick) => formatTokenAmount(Number(tick))}
-              /*  domain={[0, 65_000_000]} */
-              allowDataOverflow
-            />
-            <Tooltip content={<CustomTooltip />} offset={40} />
-            {showMedian && (
-              <Line
-                type="monotone"
-                dataKey="median"
-                stroke="cyan"
-                dot={false}
-              />
-            )}
-            {showAverage && (
-              <Line
-                type="monotone"
-                dataKey="average"
-                stroke="white"
-                dot={false}
-              />
-            )}
-            {selectedAddresses.length > 0 &&
-              selectedAddresses.map((address: string) => (
-                <Line
-                  key={address}
-                  type="monotone"
-                  dataKey={address}
-                  stroke={
-                    address === highlightedAddress
-                      ? "magenta"
-                      : getColorFromAddress(address)
-                  }
-                  dot={false}
-                />
+        {chartData && (
+          <figure
+            id="balance-history"
+            tabIndex={-1}
+            aria-labelledby="balance-heading"
+            aria-describedby="balance-summary"
+          >
+            <h2 id="balance-heading">Balance history</h2>
+            <p id="balance-summary">{description}</p>
+            <p className="hint">{CHART_KEYBOARD_HELP}</p>
+            <ul className="legend">
+              {showMedian && (
+                <li>
+                  <span
+                    className="swatch swatch-line"
+                    style={{ borderTopColor: "var(--series-median)" }}
+                  />
+                  Median
+                </li>
+              )}
+              {showAverage && (
+                <li>
+                  <span
+                    className="swatch swatch-line swatch-dashed"
+                    style={{ borderTopColor: "var(--series-average)" }}
+                  />
+                  Average
+                </li>
+              )}
+              {selectedAddresses.map((address, index) => (
+                <li key={address}>
+                  <span
+                    className="swatch"
+                    style={{ background: seriesStroke(address, index, highlightedAddress) }}
+                  />
+                  {address}
+                </li>
               ))}
-          </LineChart>
-        </div>
-      )}
-    </div>
+            </ul>
+            <div className="chart-frame">
+              <ResponsiveContainer width="100%" height={520}>
+                <LineChart
+                  data={chartData}
+                  accessibilityLayer
+                  role="img"
+                  title={`${selectedToken.toUpperCase()} holder balances`}
+                  desc={description}
+                  margin={{ top: 8, right: 16, left: 0, bottom: 8 }}
+                >
+                  <XAxis
+                    dataKey="timestamp"
+                    tickFormatter={(tick) => formatDate(new Date(tick), "dd.MM.")}
+                    minTickGap={40}
+                    tick={axisTick}
+                    stroke="var(--border)"
+                  />
+                  <YAxis
+                    tickFormatter={(tick) => formatTokenAmount(Number(tick))}
+                    allowDataOverflow
+                    width={72}
+                    tick={axisTick}
+                    stroke="var(--border)"
+                  />
+                  <Tooltip content={<CustomTooltip />} offset={40} />
+                  {showMedian && (
+                    <Line
+                      type="monotone"
+                      dataKey="median"
+                      name="Median"
+                      stroke="var(--series-median)"
+                      strokeWidth={2.5}
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                  )}
+                  {showAverage && (
+                    <Line
+                      type="monotone"
+                      dataKey="average"
+                      name="Average"
+                      stroke="var(--series-average)"
+                      strokeWidth={2.5}
+                      strokeDasharray="6 4"
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                  )}
+                  {selectedAddresses.map((address, index) => (
+                    <Line
+                      key={address}
+                      type="monotone"
+                      dataKey={address}
+                      name={address}
+                      stroke={seriesStroke(address, index, highlightedAddress)}
+                      strokeWidth={1.5}
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                  ))}
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+            <details>
+              <summary tabIndex={0}>Chart data as a table</summary>
+              <div className="table-wrap">
+                <table>
+                  <caption>{`${selectedToken.toUpperCase()} plotted series`}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Series</th>
+                      <th scope="col">Start</th>
+                      <th scope="col">End</th>
+                      <th scope="col">Lowest</th>
+                      <th scope="col">Highest</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tableRows.map((row) => (
+                      <tr key={row.id}>
+                        <th scope="row">{row.label}</th>
+                        <td>{row.start}</td>
+                        <td>{row.end}</td>
+                        <td>{row.lowest}</td>
+                        <td>{row.highest}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </figure>
+        )}
+      </main>
+    </>
   );
 };
 

@@ -1,3 +1,5 @@
+import { addLedgerAmounts, normalizeLedgerAmount, parseLedgerAmount } from "./amount.ts";
+
 export type NftAttribute = {
   trait_type?: string;
   value?: string;
@@ -55,6 +57,8 @@ export type AirdropTotals = Record<
   { amount: number; transactions: AirdropRecord[] }
 >;
 
+const exactAmounts = new WeakMap<object, string>();
+
 const RARE_TRAIT = "6 Hand";
 const RARE_VALUE = "holding the bear";
 
@@ -79,12 +83,7 @@ export function accumulateNftHolders(nfts: NftInput[]): {
       isRare: isRareNft(nft.metadata?.attributes),
       issuedAt: nft.issuedAt,
     };
-    const rareNftAmount = previous
-      ? previous.nfts.filter((item) => (item.isRare ? true : false)).length +
-        (nftRecord.isRare ? 1 : 0)
-      : nftRecord.isRare
-        ? 1
-        : 0;
+    const rareNftAmount = (previous?.rareNftAmount ?? 0) + (nftRecord.isRare ? 1 : 0);
 
     holders[nft.owner] = {
       address: nft.owner,
@@ -104,6 +103,18 @@ export function accumulateNftHolders(nfts: NftInput[]): {
   return { holders, summarized };
 }
 
+function decimalString(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return undefined;
+}
+
+function engineSucceeded(meta: unknown): boolean {
+  if (!meta || typeof meta !== "object") return true;
+  const result = (meta as { TransactionResult?: unknown }).TransactionResult;
+  return result === undefined || result === "tesSUCCESS";
+}
+
 export function toAirdropTransactions(transactions: readonly unknown[]): AirdropTransaction[] {
   return transactions.map((tx) => {
     if (!tx || typeof tx !== "object") return {};
@@ -112,17 +123,20 @@ export function toAirdropTransactions(transactions: readonly unknown[]): Airdrop
       hash?: unknown;
       close_time_iso?: unknown;
       tx_json?: { Destination?: unknown };
-      meta?: { delivered_amount?: unknown };
+      tx?: { Destination?: unknown };
+      meta?: { delivered_amount?: unknown; TransactionResult?: unknown };
     };
-    const destination = record.tx_json?.Destination;
+    const payment = record.tx_json ?? record.tx;
+    const destination = payment?.Destination;
     const delivered = record.meta?.delivered_amount;
     const amount =
       delivered && typeof delivered === "object"
         ? (delivered as { currency?: unknown; value?: unknown })
         : undefined;
+    const value = amount ? decimalString(amount.value) : undefined;
 
     return {
-      validated: record.validated === true,
+      validated: record.validated === true && engineSucceeded(record.meta),
       hash: typeof record.hash === "string" ? record.hash : undefined,
       close_time_iso:
         typeof record.close_time_iso === "string"
@@ -131,16 +145,22 @@ export function toAirdropTransactions(transactions: readonly unknown[]): Airdrop
       tx_json:
         typeof destination === "string" ? { Destination: destination } : undefined,
       meta:
-        amount && (typeof amount.currency === "string" || typeof amount.value === "string")
+        amount && (typeof amount.currency === "string" || value !== undefined)
           ? {
               delivered_amount: {
                 currency: typeof amount.currency === "string" ? amount.currency : undefined,
-                value: typeof amount.value === "string" ? amount.value : undefined,
+                value,
               },
             }
           : undefined,
     };
   });
+}
+
+function previousExact(recent: AirdropTotals, destination: string): string {
+  const record = recent[destination];
+  if (!record) return "0";
+  return exactAmounts.get(record) ?? normalizeLedgerAmount(String(record.amount)) ?? "0";
 }
 
 export function addAirdropTransactions(
@@ -149,26 +169,34 @@ export function addAirdropTransactions(
   currency: string,
 ): AirdropTotals {
   for (const tx of transactions) {
+    const value = tx.meta?.delivered_amount?.value;
     if (
-      tx.validated &&
-      tx.meta?.delivered_amount?.currency === currency &&
-      tx.tx_json?.Destination
+      !tx.validated ||
+      tx.meta?.delivered_amount?.currency !== currency ||
+      !tx.tx_json?.Destination ||
+      value === undefined
     ) {
-      const destination = tx.tx_json.Destination;
-      const txAmount = parseFloat(tx.meta.delivered_amount.value ?? "");
-      const previousAmount = recent[destination]?.amount || 0;
-      const recorded: AirdropRecord = {
-        hash: tx.hash,
-        close_time_iso: tx.close_time_iso,
-        delivered_amount: tx.meta.delivered_amount,
-      };
-      const history = recent[destination]?.transactions || [];
-      history.push(recorded);
-      recent[destination] = {
-        amount: previousAmount + txAmount,
-        transactions: history,
-      };
+      continue;
     }
+
+    const exactValue = normalizeLedgerAmount(value);
+    if (!exactValue) continue;
+    const sum = addLedgerAmounts(previousExact(recent, tx.tx_json.Destination), exactValue);
+    const amount = sum === undefined ? undefined : parseLedgerAmount(sum);
+    if (sum === undefined || amount === undefined) continue;
+
+    const destination = tx.tx_json.Destination;
+    const recorded: AirdropRecord = {
+      hash: tx.hash,
+      close_time_iso: tx.close_time_iso,
+      delivered_amount: tx.meta.delivered_amount,
+    };
+    const next = {
+      amount,
+      transactions: [...(recent[destination]?.transactions ?? []), recorded],
+    };
+    exactAmounts.set(next, sum);
+    recent[destination] = next;
   }
   return recent;
 }
@@ -183,7 +211,7 @@ export function holdersWithAirdrops<T extends { address: string }>(
   return holders
     .map((holder) => ({
       ...holder,
-      recentAirdrops: recentAirdrops[holder.address]?.amount || null,
+      recentAirdrops: recentAirdrops[holder.address]?.amount ?? null,
       recentAirdropsTransactions: (
         recentAirdrops[holder.address]?.transactions ?? []
       )

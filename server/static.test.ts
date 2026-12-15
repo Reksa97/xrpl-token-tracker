@@ -48,6 +48,14 @@ describe("static files", () => {
       });
       expect(head.status).toBe(200);
       expect(await head.text()).toBe("");
+
+      const query = await fetch(`http://127.0.0.1:${port}/?token=parry`);
+      expect(query.status).toBe(200);
+      expect(await query.text()).toContain("XRPL token distribution tracker");
+
+      const denied = await fetch(`http://127.0.0.1:${port}/app.js`, { method: "POST" });
+      expect(denied.status).toBe(405);
+      expect(denied.headers.get("allow")).toBe("GET, HEAD");
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));

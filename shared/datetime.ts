@@ -9,5 +9,6 @@ const PADDED: Record<string, (date: Date) => string> = {
 
 /** Local-time formatter for the patterns the charts already use. */
 export function formatDate(date: Date, pattern: string): string {
+  if (Number.isNaN(date.getTime())) return "";
   return pattern.replace(/yyyy|MM|dd|HH|mm|ss/g, (token) => PADDED[token](date));
 }

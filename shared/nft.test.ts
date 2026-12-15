@@ -146,4 +146,67 @@ describe("airdrop totals", () => {
       "H2",
     ]);
   });
+
+  it("sums decimal deliveries exactly and keeps a zero", () => {
+    const payment = (value: string, hash: string) => ({
+      validated: true,
+      hash,
+      close_time_iso: "2024-01-01T00:00:00.000Z",
+      tx_json: { Destination: "rOne" },
+      meta: { delivered_amount: { currency, value } },
+    });
+
+    const once = addAirdropTransactions(
+      {},
+      [payment("0.1", "A"), payment("0.2", "B")],
+      currency,
+    );
+    expect(once.rOne?.amount).toBe(0.3);
+
+    const twice = addAirdropTransactions({}, [payment("0.1", "A")], currency);
+    addAirdropTransactions(twice, [payment("0.2", "B")], currency);
+    expect(twice.rOne?.amount).toBe(0.3);
+
+    const zero = addAirdropTransactions({}, [payment("0", "Z")], currency);
+    const ranked = holdersWithAirdrops([{ address: "rOne" }], zero);
+    expect(ranked[0]?.recentAirdrops).toBe(0);
+  });
+
+  it("reads a numeric value and a v1 tx field, and skips failed or invalid amounts", () => {
+    const [numeric, legacy, failed, invalid] = toAirdropTransactions([
+      {
+        validated: true,
+        hash: "N",
+        tx_json: { Destination: "rOne" },
+        meta: { TransactionResult: "tesSUCCESS", delivered_amount: { currency, value: 2 } },
+      },
+      {
+        validated: true,
+        hash: "V1",
+        tx: { Destination: "rLegacy" },
+        meta: { delivered_amount: { currency, value: "4" } },
+      },
+      {
+        validated: true,
+        hash: "FAIL",
+        tx_json: { Destination: "rOne" },
+        meta: { TransactionResult: "tecUNFUNDED_PAYMENT", delivered_amount: { currency, value: "9" } },
+      },
+      {
+        validated: true,
+        hash: "BAD",
+        tx_json: { Destination: "rOne" },
+        meta: { delivered_amount: { currency, value: "12abc" } },
+      },
+    ]);
+
+    expect(numeric?.meta?.delivered_amount?.value).toBe("2");
+    expect(legacy?.tx_json?.Destination).toBe("rLegacy");
+    expect(failed?.validated).toBe(false);
+
+    const totals = addAirdropTransactions({}, [numeric, legacy, failed, invalid], currency);
+    expect(totals.rOne?.amount).toBe(2);
+    expect(totals.rLegacy?.amount).toBe(4);
+    expect(totals.rOne?.transactions.map((tx) => tx.hash)).toEqual(["N"]);
+  });
 });

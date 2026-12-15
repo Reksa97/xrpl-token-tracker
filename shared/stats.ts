@@ -1,4 +1,14 @@
+import { format as d3format } from "d3-format";
+import { parseLedgerAmount } from "./amount.ts";
 import type { Holders } from "./types.ts";
+
+const compactAmount = d3format(".2s");
+
+/** Compact amount for the chart. SI giga is shown as B. */
+export function formatTokenAmount(value: number): string {
+  if (!Number.isFinite(value)) return "";
+  return compactAmount(value).replaceAll("G", "B");
+}
 
 export function getSupply(token: string): number {
   switch (token) {
@@ -34,7 +44,7 @@ export function getColorFromAddress(address: string): string {
   for (let i = 0; i < address.length; i++) {
     hash = address.charCodeAt(i) + ((hash << 5) - hash);
   }
-  const hue = (hash % 60) + 120;
+  const hue = ((hash % 60) + 60) % 60 + 120;
   return `hsl(${hue}, 70%, 50%)`;
 }
 
@@ -66,22 +76,67 @@ export function buildChartData(holders: Holders): ChartRow[] {
 export function validateAmountRange(minAmount: string, maxAmount: string): string {
   const minText = minAmount.trim();
   const maxText = maxAmount.trim();
-  if (minText !== "" && Number.isNaN(Number(minAmount))) {
-    return "Invalid minimum number";
-  }
-  if (maxText !== "" && Number.isNaN(Number(maxAmount))) {
-    return "Invalid maximum number";
-  }
-  if (minText !== "" && maxText !== "" && parseFloat(minText) >= parseFloat(maxText)) {
+  const min = minText === "" ? undefined : parseLedgerAmount(minText);
+  const max = maxText === "" ? undefined : parseLedgerAmount(maxText);
+  if (minText !== "" && min === undefined) return "Invalid minimum number";
+  if (maxText !== "" && max === undefined) return "Invalid maximum number";
+  if (min !== undefined && max !== undefined && min >= max) {
     return "Minimum must be less than maximum";
   }
   return "";
 }
 
+export function amountRangeState(minAmount: string, maxAmount: string): {
+  message: string;
+  minInvalid: boolean;
+  maxInvalid: boolean;
+} {
+  const message = validateAmountRange(minAmount, maxAmount);
+  return {
+    message,
+    minInvalid:
+      message === "Invalid minimum number" ||
+      message === "Minimum must be less than maximum",
+    maxInvalid:
+      message === "Invalid maximum number" ||
+      message === "Minimum must be less than maximum",
+  };
+}
+
 export function parseOptionalAmount(value: string): number | undefined {
   const text = value.trim();
-  if (text === "" || Number.isNaN(Number(value))) return undefined;
-  return parseFloat(text);
+  if (text === "") return undefined;
+  return parseLedgerAmount(text);
+}
+
+export function initialSelection(
+  accounts: Holders["accounts"],
+  highlightedAddress: string,
+  limit = 10,
+): string[] {
+  const initial = sortAddresses(accounts).slice(0, limit);
+  if (!highlightedAddress || accounts[highlightedAddress] === undefined) return initial;
+  return [...new Set([...initial, highlightedAddress])];
+}
+
+export type FilterAction = "ignore" | "restore" | "apply";
+
+/** How an edit of the amount boxes should change the selected addresses. */
+export function filterAction(
+  previousMin: string,
+  previousMax: string,
+  nextMin: string,
+  nextMax: string,
+): FilterAction {
+  const had =
+    parseOptionalAmount(previousMin) !== undefined ||
+    parseOptionalAmount(previousMax) !== undefined;
+  const has =
+    parseOptionalAmount(nextMin) !== undefined ||
+    parseOptionalAmount(nextMax) !== undefined;
+  if (has) return "apply";
+  if (had) return "restore";
+  return "ignore";
 }
 
 export function filterAddresses(

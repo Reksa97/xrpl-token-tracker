@@ -11,4 +11,8 @@ describe("formatDate", () => {
   it("formats the axis tick", () => {
     expect(formatDate(date, "dd.MM.")).toBe("05.01.");
   });
+
+  it("returns an empty string for an invalid date", () => {
+    expect(formatDate(new Date("nope"), "dd.MM.yyyy HH:mm:ss")).toBe("");
+  });
 });

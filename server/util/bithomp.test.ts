@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bithompRequest } from "./bithomp.ts";
+import { bithompRequest, readBithompJson } from "./bithomp.ts";
 
 describe("bithompRequest", () => {
   afterEach(() => {
@@ -23,5 +23,42 @@ describe("bithompRequest", () => {
         "x-bithomp-token": "test-token",
       },
     });
+  });
+
+  it("retries a server error and does not retry a rejected token", async () => {
+    const sleep = async () => undefined;
+    let attempts = 0;
+    const flaky = async () => {
+      attempts += 1;
+      if (attempts === 1) return new Response("busy", { status: 503 });
+      return Response.json({ ok: true });
+    };
+    await expect(readBithompJson("https://example.test/nfts", "secret-token", flaky, sleep)).resolves.toEqual({
+      ok: true,
+    });
+    expect(attempts).toBe(2);
+
+    let denied = 0;
+    const reject = async () => {
+      denied += 1;
+      return new Response("no", { status: 401 });
+    };
+    await expect(
+      readBithompJson("https://example.test/nfts", "secret-token", reject, sleep),
+    ).rejects.toThrow(/status 401/);
+    expect(denied).toBe(1);
+  });
+
+  it("retries a dropped connection", async () => {
+    let attempts = 0;
+    const dropped = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new TypeError("network down");
+      return Response.json({ nfts: [] });
+    };
+    await expect(
+      readBithompJson("https://example.test/nfts", "secret-token", dropped, async () => undefined),
+    ).resolves.toEqual({ nfts: [] });
+    expect(attempts).toBe(2);
   });
 });

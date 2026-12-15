@@ -3,9 +3,13 @@ import {
   buildChartData,
   calculateAverage,
   calculateMedian,
+  amountRangeState,
+  filterAction,
   filterAddresses,
+  formatTokenAmount,
   getColorFromAddress,
   getSupply,
+  initialSelection,
   parseOptionalAmount,
   sortAddresses,
   topHolderEntries,
@@ -103,15 +107,47 @@ describe("holder statistics", () => {
     expect(validateAmountRange("nope", "3")).toBe("Invalid minimum number");
     expect(validateAmountRange("1", "x")).toBe("Invalid maximum number");
     expect(validateAmountRange("5", "5")).toBe("Minimum must be less than maximum");
+    expect(validateAmountRange("0x10", "")).toBe("Invalid minimum number");
+    expect(validateAmountRange("Infinity", "2")).toBe("Invalid minimum number");
+    expect(validateAmountRange("1", "1.2.3")).toBe("Invalid maximum number");
     expect(parseOptionalAmount("")).toBeUndefined();
     expect(parseOptionalAmount(" 12.5 ")).toBe(12.5);
+    expect(parseOptionalAmount("0")).toBe(0);
     expect(parseOptionalAmount("nope")).toBeUndefined();
+    expect(parseOptionalAmount("0x10")).toBeUndefined();
+    const reversed = amountRangeState("5", "5");
+    expect(reversed.minInvalid).toBe(true);
+    expect(reversed.maxInvalid).toBe(true);
+    expect(amountRangeState("nope", "3").maxInvalid).toBe(false);
+    expect(amountRangeState("1", "x").minInvalid).toBe(false);
   });
 
-  it("keeps a stable color for an address", () => {
+  it("keeps a stable color in the green range", () => {
     const color = getColorFromAddress("rLarge");
     expect(color).toBe(getColorFromAddress("rLarge"));
-    expect(color).toMatch(/^hsl\(-?\d+, 70%, 50%\)$/);
+    expect(color).toMatch(/^hsl\(1[2-7]\d, 70%, 50%\)$/);
+    expect(getColorFromAddress("")).toBe("hsl(120, 70%, 50%)");
+  });
+
+  it("formats billions with a B and leaves non-finite values blank", () => {
+    expect(formatTokenAmount(1_500_000_000)).toBe("1.5B");
+    expect(formatTokenAmount(Number.NaN)).toBe("");
+  });
+
+  it("picks the initial addresses and decides when a filter edit applies", () => {
+    const many: Holders["accounts"] = {};
+    for (let index = 0; index < 12; index++) {
+      many[`r${index}`] = { now: index, maxHoldings: index };
+    }
+    expect(initialSelection(many, "")).toEqual(
+      ["r11", "r10", "r9", "r8", "r7", "r6", "r5", "r4", "r3", "r2"],
+    );
+    expect(initialSelection(many, "r0")).toContain("r0");
+    expect(initialSelection(many, "rMissing")).not.toContain("rMissing");
+    expect(filterAction("", "", "", "")).toBe("ignore");
+    expect(filterAction("", "", "0", "")).toBe("apply");
+    expect(filterAction("10", "20", "10", "")).toBe("apply");
+    expect(filterAction("10", "", "", "")).toBe("restore");
   });
 
   it("keeps the ten largest holders in the tooltip", () => {

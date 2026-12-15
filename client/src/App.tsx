@@ -1,19 +1,23 @@
 import { useEffect, useState, useRef } from "react";
 import { LineChart, Line, XAxis, YAxis, Tooltip } from "recharts";
-import { format as d3format } from "d3-format";
 import { formatDate } from "../../shared/datetime.ts";
 import {
+  amountRangeState,
   buildChartData,
+  filterAction,
   filterAddresses,
+  formatTokenAmount,
   getColorFromAddress,
   getSupply,
+  initialSelection,
   parseOptionalAmount,
   sortAddresses,
   topHolderEntries,
-  validateAmountRange,
   type HolderEntry,
 } from "../../shared/stats.ts";
 import type { Holders } from "../../shared/types.ts";
+
+const SELECTABLE_TOKENS = ["ellis", "parry"];
 
 const CustomTooltip = ({
   active,
@@ -48,26 +52,18 @@ const CustomTooltip = ({
           <p
             className="intro"
             style={{ color: medianEntry.color }}
-          >{`Median: ${d3format(".2s")(Number(medianEntry.value)).replace(
-            "G",
-            "B"
-          )}`}</p>
+          >{`Median: ${formatTokenAmount(Number(medianEntry.value))}`}</p>
         )}
         {averageEntry && (
           <p
             className="intro"
             style={{ color: averageEntry.color }}
-          >{`Average: ${d3format(".2s")(Number(averageEntry.value)).replace(
-            "G",
-            "B"
-          )}`}</p>
+          >{`Average: ${formatTokenAmount(Number(averageEntry.value))}`}</p>
         )}
         <h3>Biggest selected holders</h3>
         {sortedPayload.map((entry, index) => (
           <p key={`item-${index}`} style={{ color: entry.color }}>
-            {`${index + 1}. ${entry.name}: ${d3format(".2s")(
-              Number(entry.value)
-            ).replace("G", "B")}`}
+            {`${index + 1}. ${entry.name}: ${formatTokenAmount(Number(entry.value))}`}
           </p>
         ))}
       </div>
@@ -81,9 +77,11 @@ const App = () => {
   const [data, setData] = useState<Holders>();
   const [chartData, setChartData] = useState<ReturnType<typeof buildChartData>>();
   const [selectedAddresses, setSelectedAddresses] = useState<string[]>([]);
+  const [loadError, setLoadError] = useState("");
   const urlParams = new URLSearchParams(globalThis.location.search);
-  const highlightedAddress = urlParams.get("highlight") ?? "";
-  const selectedToken = urlParams.get("token") ?? "parry";
+  const highlightedAddress = (urlParams.get("highlight") ?? "").trim();
+  const selectedToken = (urlParams.get("token") ?? "parry").trim().toLowerCase();
+  const tokenIsKnown = SELECTABLE_TOKENS.includes(selectedToken);
   const [showMedian, setShowMedian] = useState<boolean>(true);
   const [showAverage, setShowAverage] = useState<boolean>(true);
 
@@ -92,66 +90,77 @@ const App = () => {
   const [filterByMax, setFilterByMax] = useState<boolean>(false);
 
   const debounceTimer = useRef<number | undefined>(undefined);
-  const errorMessage = validateAmountRange(minAmount, maxAmount);
+  const appliedFilter = useRef({ min: "", max: "" });
+  const validation = amountRangeState(minAmount, maxAmount);
+  const errorMessage = validation.message;
 
   useEffect(() => {
-    const selectedFile = `${selectedToken.toLowerCase()}-holders.json`;
+    if (!tokenIsKnown) return;
+    const selectedFile = `${selectedToken}-holders.json`;
     let cancelled = false;
     fetch(`/${selectedFile}`)
-      .then((response) => response.json())
-      .then((holders: Holders) => {
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json() as Promise<Holders>;
+      })
+      .then((holders) => {
         if (cancelled) return;
+        if (!holders?.accounts || !Array.isArray(holders.timestamps)) {
+          throw new Error("Holders file is missing accounts");
+        }
+        setLoadError("");
         setData(holders);
         setChartData(buildChartData(holders));
-        const initial = sortAddresses(holders.accounts).slice(0, 10);
-        setSelectedAddresses(
-          highlightedAddress
-            ? [...new Set([...initial, highlightedAddress])]
-            : initial,
-        );
+        setSelectedAddresses(initialSelection(holders.accounts, highlightedAddress));
       })
       .catch((error) => {
         console.error("Error loading holders file:", error);
+        if (cancelled) return;
+        setData(undefined);
+        setChartData(undefined);
+        setLoadError(`Could not load ${selectedFile}`);
       });
     return () => {
       cancelled = true;
     };
-  }, [selectedToken, highlightedAddress]);
+  }, [selectedToken, highlightedAddress, tokenIsKnown]);
 
   useEffect(() => {
     if (debounceTimer.current) {
       clearTimeout(debounceTimer.current);
     }
-
     if (errorMessage) return;
 
+    const action = filterAction(
+      appliedFilter.current.min,
+      appliedFilter.current.max,
+      minAmount,
+      maxAmount,
+    );
+    if (action === "ignore") return;
+
+    const delay = action === "restore" ? 0 : 589;
+    if (action === "restore") appliedFilter.current = { min: "", max: "" };
+    else appliedFilter.current = { min: minAmount, max: maxAmount };
     const parsedMin = parseOptionalAmount(minAmount);
     const parsedMax = parseOptionalAmount(maxAmount);
-    if (parsedMin === undefined && parsedMax === undefined) {
-      return;
-    }
-
     debounceTimer.current = setTimeout(() => {
       if (!data) return;
       setSelectedAddresses(
-        filterAddresses(data.accounts, parsedMin, parsedMax, filterByMax),
+        action === "restore"
+          ? initialSelection(data.accounts, highlightedAddress)
+          : filterAddresses(data.accounts, parsedMin, parsedMax, filterByMax),
       );
-    }, 589) as unknown as number;
+    }, delay) as unknown as number;
 
     return () => {
       if (debounceTimer.current) {
         clearTimeout(debounceTimer.current);
       }
     };
-  }, [minAmount, maxAmount, filterByMax, errorMessage, data]);
+  }, [minAmount, maxAmount, filterByMax, errorMessage, data, highlightedAddress]);
 
-  const selectableTokens = [
-    "ellis",
-    "parry",
-    // Add more tokens here as needed
-  ];
-
-  if (selectableTokens.indexOf(selectedToken) === -1) {
+  if (!tokenIsKnown) {
     return (
       <div style={{ padding: "20px" }}>
         <h1>Invalid token selected</h1>
@@ -160,7 +169,7 @@ const App = () => {
           valid token from the following list:
         </p>
         <ul>
-          {selectableTokens.map((token) => (
+          {SELECTABLE_TOKENS.map((token) => (
             <li key={token}>
               <a href={`?token=${token}`}>{token.toUpperCase()}</a>
             </li>
@@ -173,6 +182,7 @@ const App = () => {
   return (
     <div style={{ padding: "20px" }}>
       <h1>{selectedToken.toUpperCase()} holders</h1>
+      {loadError && <p>{loadError}</p>}
 
       <div style={{ marginBottom: "20px" }}>
         <label style={{ display: "block", marginBottom: "5px" }}>
@@ -207,11 +217,7 @@ const App = () => {
             style={{
               marginLeft: "10px",
               marginRight: "20px",
-              border:
-                errorMessage.includes("Minimum") ||
-                errorMessage.includes("Invalid")
-                  ? "1px solid red"
-                  : "1px solid #ccc",
+              border: validation.minInvalid ? "1px solid red" : "1px solid #ccc",
             }}
           />
         </label>
@@ -225,12 +231,7 @@ const App = () => {
             }}
             style={{
               marginLeft: "10px",
-              border:
-                errorMessage.includes("maximum") ||
-                errorMessage.includes("Invalid") ||
-                errorMessage.includes("less than maximum")
-                  ? "1px solid red"
-                  : "1px solid #ccc",
+              border: validation.maxInvalid ? "1px solid red" : "1px solid #ccc",
             }}
           />
         </label>
@@ -260,7 +261,7 @@ const App = () => {
         <>
           <p>
             Selected Addresses: ({selectedAddresses.length} out of{" "}
-            {chartData?.length})
+            {Object.keys(data.accounts).length})
           </p>
           <select
             multiple
@@ -286,10 +287,9 @@ const App = () => {
                 return (
                   <option key={address} value={address}>
                     {index + 1}: {address}{" "}
-                    {`(${d3format(".2s")(now).replace("G", "B")}${
+                    {`(${formatTokenAmount(now)}${
                       now !== maxHoldings
-                        ? ", max " +
-                          d3format(".2s")(maxHoldings).replace("G", "B")
+                        ? ", max " + formatTokenAmount(maxHoldings)
                         : ""
                     }) ${((now * 100) / getSupply(selectedToken)).toFixed(1)}%`}
                   </option>
@@ -315,9 +315,7 @@ const App = () => {
               minTickGap={40}
             />
             <YAxis
-              tickFormatter={(tick) =>
-                d3format(".2s")(Number(tick)).replace("G", "B")
-              }
+              tickFormatter={(tick) => formatTokenAmount(Number(tick))}
               /*  domain={[0, 65_000_000]} */
               allowDataOverflow
             />

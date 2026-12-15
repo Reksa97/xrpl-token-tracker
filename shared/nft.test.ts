@@ -1,0 +1,149 @@
+import { describe, expect, it } from "vitest";
+import {
+  accumulateNftHolders,
+  addAirdropTransactions,
+  holdersWithAirdrops,
+  isRareNft,
+  toAirdropTransactions,
+  type AirdropTransaction,
+} from "./nft.ts";
+
+const currency = "5041525259000000000000000000000000000000";
+
+describe("NFT holders", () => {
+  it("recognises the rare hand trait", () => {
+    expect(
+      isRareNft([{ trait_type: "6 Hand", value: "holding the bear" }]),
+    ).toBe(true);
+    expect(isRareNft([{ trait_type: "6 Hand", value: "empty" }])).toBe(false);
+    expect(isRareNft(undefined)).toBe(false);
+  });
+
+  it("counts rare and ordinary NFTs per owner", () => {
+    const { holders, summarized } = accumulateNftHolders([
+      {
+        owner: "rOne",
+        nftokenID: "A",
+        metadata: {
+          name: "Parry perch #1",
+          attributes: [{ trait_type: "6 Hand", value: "holding the bear" }],
+        },
+      },
+      {
+        owner: "rOne",
+        nftokenID: "B",
+        metadata: {
+          name: "Parry perch #2",
+          attributes: [{ trait_type: "6 Hand", value: "empty" }],
+        },
+      },
+      {
+        owner: "rTwo",
+        nftokenID: "C",
+        metadata: { name: "Parry perch #3", attributes: [] },
+      },
+    ]);
+
+    expect(summarized).toHaveLength(3);
+    expect(holders.rOne).toMatchObject({
+      nftAmount: 2,
+      rareNftAmount: 1,
+      normalNftAmount: 1,
+    });
+    expect(holders.rTwo).toMatchObject({
+      nftAmount: 1,
+      rareNftAmount: 0,
+      normalNftAmount: 1,
+    });
+  });
+});
+
+describe("airdrop totals", () => {
+  const transactions: AirdropTransaction[] = [
+    {
+      validated: true,
+      hash: "H2",
+      close_time_iso: "2024-02-02T00:00:00.000Z",
+      tx_json: { Destination: "rOne" },
+      meta: { delivered_amount: { currency, value: "3" } },
+    },
+    {
+      validated: false,
+      hash: "SKIP",
+      close_time_iso: "2024-02-03T00:00:00.000Z",
+      tx_json: { Destination: "rOne" },
+      meta: { delivered_amount: { currency, value: "100" } },
+    },
+    {
+      validated: true,
+      hash: "OTHER",
+      close_time_iso: "2024-02-01T00:00:00.000Z",
+      tx_json: { Destination: "rOne" },
+      meta: { delivered_amount: { currency: "XRP", value: "9" } },
+    },
+    {
+      validated: true,
+      hash: "H1",
+      close_time_iso: "2024-01-01T00:00:00.000Z",
+      tx_json: { Destination: "rOne" },
+      meta: { delivered_amount: { currency, value: "2" } },
+    },
+    {
+      validated: true,
+      hash: "H3",
+      close_time_iso: "2024-03-01T00:00:00.000Z",
+      tx_json: { Destination: "rTwo" },
+      meta: { delivered_amount: { currency, value: "1" } },
+    },
+  ];
+
+  it("reads destination and delivered amount from ledger transactions", () => {
+    const [parsed] = toAirdropTransactions([
+      {
+        validated: true,
+        hash: "H1",
+        close_time_iso: "2024-01-01T00:00:00.000Z",
+        tx_json: { Destination: "rOne", TransactionType: "Payment" },
+        meta: { delivered_amount: { currency, value: "2" } },
+      },
+      { validated: true, meta: { delivered_amount: "10" } },
+    ]);
+    expect(parsed).toMatchObject({
+      validated: true,
+      hash: "H1",
+      tx_json: { Destination: "rOne" },
+      meta: { delivered_amount: { currency, value: "2" } },
+    });
+  });
+
+  it("sums only validated deliveries of the airdrop currency", () => {
+    const totals = addAirdropTransactions({}, transactions, currency);
+    expect(totals.rOne?.amount).toBe(5);
+    expect(totals.rOne?.transactions.map((tx) => tx.hash)).toEqual(["H2", "H1"]);
+    expect(totals.rTwo?.amount).toBe(1);
+    expect(totals.SKIP).toBeUndefined();
+  });
+
+  it("sorts holders by amount and their payments by time", () => {
+    const totals = addAirdropTransactions({}, transactions, currency);
+    const ranked = holdersWithAirdrops(
+      [
+        { address: "rOne", nftAmount: 2 },
+        { address: "rNone", nftAmount: 1 },
+        { address: "rTwo", nftAmount: 1 },
+      ],
+      totals,
+    );
+
+    expect(ranked.map((holder) => holder.address)).toEqual([
+      "rNone",
+      "rTwo",
+      "rOne",
+    ]);
+    expect(ranked[0]?.recentAirdrops).toBeNull();
+    expect(ranked[2]?.recentAirdropsTransactions.map((tx) => tx.hash)).toEqual([
+      "H1",
+      "H2",
+    ]);
+  });
+});

@@ -1,5 +1,13 @@
-// deno-lint-ignore-file no-explicit-any
-import xrpl from "xrpl";
+import { writeFile } from "node:fs/promises";
+import { Client } from "xrpl";
+import {
+  accumulateNftHolders,
+  addAirdropTransactions,
+  holdersWithAirdrops,
+  toAirdropTransactions,
+  type AirdropTotals,
+  type NftInput,
+} from "../../shared/nft.ts";
 import { bithompRequest } from "./bithomp.ts";
 import { getLedgerIndexData } from "./xrpl.ts";
 
@@ -22,72 +30,29 @@ const nftCollections: Record<
   },
 };
 
-export const processNFT = async (
-  client: xrpl.Client,
-  tokenNameArg = "parry"
-) => {
-  const apiToken = Deno.env.get("BITHOMP_API_KEY");
+export const processNFT = async (client: Client, tokenNameArg = "parry") => {
+  const apiToken = process.env.BITHOMP_API_KEY;
   if (!apiToken) {
-    throw new Error("BITHOMP_API_KEY is requiredd");
+    throw new Error("BITHOMP_API_KEY is required");
   }
   console.log("Processing NFTs", tokenNameArg);
-  const { prefix, airdropAddress, airdropCurrency, taxon, issuer } =
-    nftCollections[tokenNameArg];
+  const collection = nftCollections[tokenNameArg];
+  if (!collection) {
+    throw new Error(`Unknown NFT collection: ${tokenNameArg}`);
+  }
+  const { prefix, airdropAddress, airdropCurrency, taxon, issuer } = collection;
   const response = await bithompRequest(
     `https://xrplexplorer.com/api/v2/nfts?issuer=${issuer}&taxon=${taxon}&limit=100`,
-    apiToken
+    apiToken,
   );
-  const fullApiResponse = await response.json();
-  const holdersMap: Record<
-    string,
-    {
-      recentAirdrops?: number;
-      address: string;
-      nftAmount: number;
-      rareNftAmount: number;
-      normalNftAmount: number;
-      nfts: any[];
-    }
-  > = {};
-  const nfts = fullApiResponse["nfts"].map((nft: any) => {
-    const nftAmount = holdersMap[nft.owner]
-      ? holdersMap[nft.owner].nftAmount + 1
-      : 1;
-    const nftRecord = {
-      name: nft.metadata.name,
-      nftokenID: nft.nftokenID,
-      isRare: nft.metadata.attributes.some(
-        (attr: any) =>
-          attr.trait_type === "6 Hand" && attr.value === "holding the bear"
-      ),
-      issuedAt: nft.issuedAt,
-    };
-    const rareNftAmount = holdersMap[nft.owner]
-      ? holdersMap[nft.owner].nfts.filter((nft: any) =>
-          nft.isRare ? true : false
-        ).length + (nftRecord.isRare ? 1 : 0)
-      : nftRecord.isRare
-      ? 1
-      : 0;
-    holdersMap[nft.owner] = {
-      address: nft.owner,
-      nftAmount,
-      rareNftAmount,
-      normalNftAmount: nftAmount - rareNftAmount,
-      nfts: holdersMap[nft.owner]
-        ? [...holdersMap[nft.owner].nfts, nftRecord]
-        : [nftRecord],
-    };
-    return {
-      owner: nft.owner,
-      name: nft.metadata.name,
-      issuedAt: nft.issuedAt,
-    };
-  });
+  const fullApiResponse = (await response.json()) as { nfts?: NftInput[] };
+  const { holders: holdersMap, summarized } = accumulateNftHolders(
+    fullApiResponse.nfts ?? [],
+  );
 
-  let holders = Object.values(holdersMap);
-  const totalHolders = holders.length;
-  const totalNfts = nfts.length;
+  const holderList = Object.values(holdersMap);
+  const totalHolders = holderList.length;
+  const totalNfts = summarized.length;
 
   const { index } = await getLedgerIndexData(client, "validated");
 
@@ -97,104 +62,52 @@ export const processNFT = async (
     limit: 30,
     ledger_index_min: index - 100000,
     ledger_index_max: index,
-    forward: false, // false means return from most recent to oldest
+    forward: false,
   });
 
-  const recentAirdrops: Record<
-    string,
-    { amount: number; transactions: any[] }
-  > = {};
-
+  const recentAirdrops: AirdropTotals = {};
   let transactionsAmount = airdropStatus.result.transactions.length;
-
-  airdropStatus.result.transactions.forEach((tx: any) => {
-    if (
-      tx.validated &&
-      tx.meta?.delivered_amount?.currency === airdropCurrency
-    ) {
-      const txAmount = parseFloat(tx.meta.delivered_amount.value);
-      const previousAmount =
-        recentAirdrops[tx.tx_json.Destination]?.amount || 0;
-      const newTransaction = {
-        hash: tx.hash,
-        close_time_iso: tx.close_time_iso,
-        delivered_amount: tx.meta.delivered_amount,
-      };
-      const transactions =
-        recentAirdrops[tx.tx_json.Destination]?.transactions || [];
-      transactions.push(newTransaction);
-      recentAirdrops[tx.tx_json.Destination] = {
-        amount: previousAmount + txAmount,
-        transactions,
-      };
-    }
-  });
+  addAirdropTransactions(
+    recentAirdrops,
+    toAirdropTransactions(airdropStatus.result.transactions),
+    airdropCurrency,
+  );
 
   while (airdropStatus.result.marker) {
     airdropStatus = await client.request({
       command: "account_tx",
       account: airdropAddress,
-      limit: 30, // 40 seems to be the maximum per request
+      limit: 30,
       marker: airdropStatus.result.marker,
-      forward: false, // false means return from most recent to oldest
+      forward: false,
     });
 
     transactionsAmount += airdropStatus.result.transactions.length;
-
-    airdropStatus.result.transactions.forEach((tx: any) => {
-      if (
-        tx.validated &&
-        tx.meta?.delivered_amount?.currency === airdropCurrency
-      ) {
-        const txAmount = parseFloat(tx.meta.delivered_amount.value);
-        const previousAmount =
-          recentAirdrops[tx.tx_json.Destination]?.amount || 0;
-        const newTransaction = {
-          hash: tx.hash,
-          close_time_iso: tx.close_time_iso,
-          delivered_amount: tx.meta.delivered_amount,
-        };
-        const transactions =
-          recentAirdrops[tx.tx_json.Destination]?.transactions || [];
-        transactions.push(newTransaction);
-        recentAirdrops[tx.tx_json.Destination] = {
-          amount: previousAmount + txAmount,
-          transactions,
-        };
-      }
-    });
+    addAirdropTransactions(
+      recentAirdrops,
+      toAirdropTransactions(airdropStatus.result.transactions),
+      airdropCurrency,
+    );
   }
 
-  holders = holders.map((holder) => ({
-    ...holder,
-    recentAirdrops: recentAirdrops[holder.address]?.amount || null,
-    recentAirdropsTransactions:
-      recentAirdrops[holder.address]?.transactions.sort((a, b) =>
-        a.close_time_iso.localeCompare(b.close_time_iso)
-      ) || [],
-  })) as any;
+  const holders = holdersWithAirdrops(holderList, recentAirdrops);
 
-  holders = holders.sort(
-    (a, b) => (a.recentAirdrops ?? 0) - (b.recentAirdrops ?? 0)
-  );
-
-  console.log(nfts);
-  const encoder = new TextEncoder();
-  const data = encoder.encode(
+  console.log(summarized);
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  await writeFile(
+    `nft_data/${prefix}-balances-${timestamp}.json`,
     JSON.stringify(
       {
         totalHolders,
         totalNfts,
-        transactionsAmount: transactionsAmount,
+        transactionsAmount,
         holders,
         recentAirdrops,
         airdropStatus,
         fullApiResponse,
       },
       null,
-      2
-    )
+      2,
+    ),
   );
-  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-  await Deno.writeFile(`nft_data/${prefix}-balances-${timestamp}.json`, data);
 };

@@ -1,17 +1,17 @@
-import { Application } from "jsr:@oak/oak/application";
-import { Router } from "jsr:@oak/oak/router";
-import routeStaticFilesFrom from "./util/routeStaticFilesFrom.ts";
+import path from "node:path";
+import { createStaticServer, listen } from "./static.ts";
+import { isDirectRun } from "./runtime.ts";
 
-export const app = new Application();
-const router = new Router();
+export function staticRoots(cwd = process.cwd()): string[] {
+  return [
+    path.join(cwd, "client/dist"),
+    path.join(cwd, "client/public"),
+  ];
+}
 
-app.use(router.routes());
-app.use(routeStaticFilesFrom([
-  `${Deno.cwd()}/client/dist`,
-  `${Deno.cwd()}/client/public`,
-]));
-
-if (import.meta.main) {
-  console.log("Server listening on port http://localhost:8000");
-  await app.listen({ port: 8000 });
+if (isDirectRun(import.meta.url)) {
+  const port = Number(process.env.PORT ?? 8000);
+  const server = createStaticServer(staticRoots());
+  const actual = await listen(server, port);
+  console.log(`Server listening on http://localhost:${actual}`);
 }

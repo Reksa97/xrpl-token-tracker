@@ -1,12 +1,16 @@
-// deno-lint-ignore-file no-explicit-any
-import xrpl from "xrpl";
-import { Holders } from "./types.ts";
-import { processNFT } from "./util/nftAirdropTracker.ts";
+import { readdirSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { Client } from "xrpl";
+import { prefixedJsonFiles, ledgerIndexFromFilename } from "../shared/files.ts";
+import { buildHolders } from "../shared/holders.ts";
+import type { LedgerSnapshot } from "../shared/types.ts";
 import { getLedgerIndexTime } from "./util/xrpl.ts";
+import { processNFT } from "./util/nftAirdropTracker.ts";
+import { isDirectRun } from "./runtime.ts";
 
 const ledgerStep = 1500;
 
-const tokens = {
+export const tokens = {
   ellis: {
     address: "rUJtSLHAhacEmcDZ92t4gdD7SUhbJB9bYC",
     prefix: "ellis",
@@ -15,14 +19,17 @@ const tokens = {
     address: "raFfm8ihTX65ToJCdBE55dg5WvfgJXCHnk",
     prefix: "parry",
   },
-};
+} as const;
 
-const current = async (client: xrpl.Client, tokenName: keyof typeof tokens) => {
+export type TokenName = keyof typeof tokens;
+
+function listTokenFiles(tokenName: TokenName): string[] {
+  const entries = readdirSync("data", { withFileTypes: true });
+  return prefixedJsonFiles(entries, tokens[tokenName].prefix);
+}
+
+const current = async (client: Client, tokenName: TokenName) => {
   const token = tokens[tokenName].address;
-  if (!token) {
-    throw new Error(`Token address is required`);
-  }
-
   const response = await client.request({
     command: "account_lines",
     account: token,
@@ -31,27 +38,18 @@ const current = async (client: xrpl.Client, tokenName: keyof typeof tokens) => {
   });
 
   const result = { ...response.result, timestamp: new Date().toISOString() };
-
-  const encoder = new TextEncoder();
-  const data = encoder.encode(JSON.stringify(result, null, 2));
-  await Deno.writeFile(
-    `data/${tokens[tokenName].prefix}-${new Date().getTime()}.json`,
-    data
+  await writeFile(
+    `data/${tokens[tokenName].prefix}-${Date.now()}.json`,
+    JSON.stringify(result, null, 2),
   );
 };
 
 const storeLedgerState = async (
-  client: xrpl.Client,
-  tokenName: keyof typeof tokens,
-  ledgerIndex: number | "validated"
+  client: Client,
+  tokenName: TokenName,
+  ledgerIndex: number | "validated",
 ) => {
   const token = tokens[tokenName].address;
-  if (!token) {
-    throw new Error(
-      `${tokens[tokenName].address} environment variable is required`
-    );
-  }
-
   const response = await client.request({
     command: "account_lines",
     account: token,
@@ -65,36 +63,34 @@ const storeLedgerState = async (
       : await getLedgerIndexTime(client, ledgerIndex);
   const result = { ...response.result, timestamp: timeThen.toISOString() };
 
-  const encoder = new TextEncoder();
-  const data = encoder.encode(JSON.stringify(result, null, 2));
   console.log(
-    `Writing ledger ${result.ledger_index} at ${timeThen.toISOString()}`
+    `Writing ledger ${result.ledger_index} at ${timeThen.toISOString()}`,
   );
-  await Deno.writeFile(
+  await writeFile(
     `data/${tokens[tokenName].prefix}-${result.ledger_index}.json`,
-    data
+    JSON.stringify(result, null, 2),
   );
 };
 
-const previous = async (
-  client: xrpl.Client,
-  tokenName: keyof typeof tokens
-) => {
+const previous = async (client: Client, tokenName: TokenName) => {
   const token = tokens[tokenName].address;
-  let startLedgerIndex = Deno.args[2] ? parseInt(Deno.args[2], 10) : undefined;
+  let startLedgerIndex = process.argv[4]
+    ? parseInt(process.argv[4], 10)
+    : undefined;
   if (!token) {
-    throw new Error(`Token address is required`);
+    throw new Error("Token address is required");
   }
 
   if (!startLedgerIndex) {
-    const files = getSortedFiles(tokenName);
+    const files = listTokenFiles(tokenName);
     const oldestFile = files[0];
-    startLedgerIndex = oldestFile
-      ? parseInt(
-          oldestFile.match(new RegExp(`${tokenName}-(\\d+)\\.json`))![1],
-          10
-        )
-      : undefined;
+    if (oldestFile) {
+      const parsed = ledgerIndexFromFilename(oldestFile, tokenName);
+      if (parsed === undefined) {
+        throw new Error(`Could not read ledger index from ${oldestFile}`);
+      }
+      startLedgerIndex = parsed;
+    }
     if (!startLedgerIndex) {
       console.log("No previous files found, starting from the latest ledger");
       const ledgerResponse = await client.request({
@@ -106,13 +102,11 @@ const previous = async (
   }
 
   let ledgerIndex = startLedgerIndex;
-
   console.log(`Starting from ledger ${ledgerIndex}`);
 
-  for (let i = 1; true; i++) {
+  for (;;) {
     try {
       await storeLedgerState(client, tokenName, ledgerIndex);
-      // Step back in time
       ledgerIndex -= ledgerStep;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     } catch (error) {
@@ -122,99 +116,38 @@ const previous = async (
   }
 };
 
-const process = async (tokenName: keyof typeof tokens) => {
-  const files = [];
-  const prefix = tokens[tokenName].prefix;
-
-  for (const dirEntry of Deno.readDirSync("data")) {
-    if (
-      dirEntry.isFile &&
-      dirEntry.name.endsWith(".json") &&
-      dirEntry.name.startsWith(prefix)
-    ) {
-      files.push(dirEntry.name);
-    }
-  }
-  files.sort();
-
-  const holders: Holders = { timestamps: [], accounts: {} };
-
-  let i = 0;
+async function readSnapshots(tokenName: TokenName): Promise<LedgerSnapshot[]> {
+  const files = listTokenFiles(tokenName);
+  const snapshots: LedgerSnapshot[] = [];
   for (const file of files) {
-    const fileData = await Deno.readTextFile(`data/${file}`);
-    const json = JSON.parse(fileData);
-    const timestamp = json.timestamp;
-    holders.timestamps.push(timestamp);
-    if (i === 0) {
-      holders.startTimestamp = timestamp;
-    }
-    if (i === files.length - 1) {
-      holders.endTimestamp = timestamp;
-    }
-    for (const line of json.lines) {
-      const balance = parseFloat(line.balance) * -1;
-
-      if (!holders.accounts[line.account]) {
-        holders.accounts[line.account] = {};
-      }
-
-      holders.accounts[line.account].maxHoldings = Math.max(
-        balance,
-        holders.accounts[line.account].maxHoldings ?? 0
-      );
-
-      holders.accounts[line.account][timestamp] = balance;
-      if (i === files.length - 1) {
-        holders.accounts[line.account]["now"] = balance;
-      }
-    }
-    i++;
+    const fileData = await readFile(`data/${file}`, "utf8");
+    snapshots.push(JSON.parse(fileData) as LedgerSnapshot);
   }
+  return snapshots;
+}
 
-  for (const account in holders.accounts) {
-    for (const timestamp of holders.timestamps) {
-      if (!holders.accounts[account][timestamp]) {
-        holders.accounts[account][timestamp] = 0;
-      }
-    }
-    if (!holders.accounts[account]["now"]) {
-      holders.accounts[account]["now"] = 0;
-    }
-  }
-
-  const encoder = new TextEncoder();
-  const data = encoder.encode(JSON.stringify(holders, null, 2));
-  await Deno.writeFile(`client/public/${prefix}-holders.json`, data);
+const processToken = async (tokenName: TokenName) => {
+  const holders = buildHolders(await readSnapshots(tokenName));
+  const prefix = tokens[tokenName].prefix;
+  await writeFile(
+    `client/public/${prefix}-holders.json`,
+    JSON.stringify(holders, null, 2),
+  );
   console.log(`Wrote client/public/${prefix}-holders.json`);
 };
 
-const getSortedFiles = (tokenName: keyof typeof tokens) => {
-  const files = [];
+const processNewLedgers = async (client: Client, tokenName: TokenName) => {
   const prefix = tokens[tokenName].prefix;
-
-  for (const dirEntry of Deno.readDirSync("data")) {
-    if (
-      dirEntry.isFile &&
-      dirEntry.name.endsWith(".json") &&
-      dirEntry.name.startsWith(prefix)
-    ) {
-      files.push(dirEntry.name);
-    }
-  }
-  files.sort();
-  return files;
-};
-
-const processNewLedgers = async (
-  client: xrpl.Client,
-  tokenName: keyof typeof tokens
-) => {
-  const prefix = tokens[tokenName].prefix;
-  const files = getSortedFiles(tokenName);
+  const files = listTokenFiles(tokenName);
   const newestFile = files[files.length - 1];
-  let ledgerIndex = newestFile
-    ? parseInt(newestFile.match(new RegExp(`${prefix}-(\\d+)\\.json`))![1], 10)
-    : 0;
+  let ledgerIndex = 0;
+  if (newestFile) {
+    const parsed = ledgerIndexFromFilename(newestFile, prefix);
+    if (parsed === undefined) {
+      throw new Error(`Could not read ledger index from ${newestFile}`);
+    }
+    ledgerIndex = parsed;
+  }
 
   console.log(`Starting from ledger ${ledgerIndex} + ${ledgerStep}`);
 
@@ -223,10 +156,11 @@ const processNewLedgers = async (
     try {
       await storeLedgerState(client, tokenName, ledgerIndex);
       await new Promise((resolve) => setTimeout(resolve, 1000));
-    } catch (error: any) {
-      if (error?.message?.includes("ledgerNotFound")) {
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("ledgerNotFound")) {
         console.log(
-          "Reached the end of the ledger, fetching the latest one and quitting"
+          "Reached the end of the ledger, fetching the latest one and quitting",
         );
         await storeLedgerState(client, tokenName, "validated");
       } else {
@@ -237,20 +171,18 @@ const processNewLedgers = async (
   }
 };
 
-if (import.meta.main) {
-  const xrplUrl = Deno.env.get("XRPL") ?? "wss://s2.ripple.com/";
-  console.log(`Connecting to ${xrplUrl}`);
-  const client = new xrpl.Client(xrplUrl);
+if (isDirectRun(import.meta.url)) {
+  const xrplUrl = process.env.XRPL ?? "wss://s2.ripple.com/";
+  console.log("Connecting to XRPL");
+  const client = new Client(xrplUrl);
   await client.connect();
 
-  const mode = Deno.args[0]; // deno run main.ts <mode> <token>
-  const tokenNameArg = (
-    Deno.args[1] ?? "ellis"
-  ).toLowerCase() as keyof typeof tokens;
+  const mode = process.argv[2];
+  const tokenNameArg = (process.argv[3] ?? "ellis").toLowerCase() as TokenName;
 
   if (!tokens[tokenNameArg]) {
     throw new Error(
-      `Invalid token name. Supported tokens: ${Object.keys(tokens).join(", ")}`
+      `Invalid token name. Supported tokens: ${Object.keys(tokens).join(", ")}`,
     );
   }
 
@@ -260,12 +192,12 @@ if (import.meta.main) {
     await current(client, tokenNameArg);
   } else if (mode === "previous") {
     await previous(client, tokenNameArg);
-    await process(tokenNameArg);
+    await processToken(tokenNameArg);
   } else if (mode === "process") {
-    await process(tokenNameArg);
+    await processToken(tokenNameArg);
   } else if (mode === "newest") {
     await processNewLedgers(client, tokenNameArg);
-    await process(tokenNameArg);
+    await processToken(tokenNameArg);
   } else if (mode === "nft") {
     await processNFT(client);
   } else {

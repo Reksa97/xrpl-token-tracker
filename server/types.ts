@@ -1,8 +1,1 @@
-export type Holders = {
-  startTimestamp?: string;
-  endTimestamp?: string;
-  timestamps: string[];
-  accounts: {
-    [account: string]: { [timestamp: string]: number };
-  };
-};
+export type { AccountHoldings, Holders, LedgerSnapshot, SnapshotLine } from "../shared/types.ts";

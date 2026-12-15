@@ -1,56 +1,31 @@
-// @deno-types="npm:@types/react"
 import { useEffect, useState, useRef } from "react";
-import { format } from "@std/datetime";
-import { LineChart, Line, XAxis, YAxis, Tooltip, TooltipProps } from "recharts";
-import { Holders } from "../../server/types.ts";
+import { LineChart, Line, XAxis, YAxis, Tooltip } from "recharts";
 import { format as d3format } from "d3-format";
+import { formatDate } from "../../shared/datetime.ts";
+import {
+  buildChartData,
+  filterAddresses,
+  getColorFromAddress,
+  getSupply,
+  parseOptionalAmount,
+  sortAddresses,
+  topHolderEntries,
+  validateAmountRange,
+  type HolderEntry,
+} from "../../shared/stats.ts";
+import type { Holders } from "../../shared/types.ts";
 
-const getSupply = (token: string) => {
-  switch (token) {
-    case "ellis":
-      return 58_900_000;
-    case "parry":
-      return 549_000_000;
-    default:
-      return 0;
-  }
-};
-
-const calculateMedian = (values: number[]) => {
-  const filteredValues = values.filter((value) => value > 0);
-  if (filteredValues.length <= 1) return undefined;
-  filteredValues.sort((a, b) => a - b);
-  const mid = Math.floor(filteredValues.length / 2);
-  return filteredValues.length % 2 !== 0
-    ? filteredValues[mid]
-    : (filteredValues[mid - 1] + filteredValues[mid]) / 2;
-};
-
-const calculateAverage = (values: number[]) => {
-  const filteredValues = values.filter((value) => value > 0);
-  if (filteredValues.length === 0) return undefined;
-  const sum = filteredValues.reduce((a, b) => a + b, 0);
-  return sum / filteredValues.length;
-};
-
-const getColorFromAddress = (address: string) => {
-  let hash = 0;
-  for (let i = 0; i < address.length; i++) {
-    hash = address.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  const hue = (hash % 60) + 120; // Restrict hue to 120-180 range for green hues
-  return `hsl(${hue}, 70%, 50%)`;
-};
-
-// deno-lint-ignore no-explicit-any
-const CustomTooltip = ({ active, payload, label }: TooltipProps<any, any>) => {
+const CustomTooltip = ({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: HolderEntry[];
+  label?: string | number;
+}) => {
   if (active && payload && payload.length) {
-    const sortedPayload = payload
-      .filter(
-        (entry) => entry.dataKey !== "median" && entry.dataKey !== "average"
-      )
-      .sort((a, b) => Number(b.value) - Number(a.value))
-      .slice(0, 10);
+    const sortedPayload = topHolderEntries(payload);
 
     const medianEntry = payload.find((entry) => entry.dataKey === "median");
     const averageEntry = payload.find((entry) => entry.dataKey === "average");
@@ -65,8 +40,8 @@ const CustomTooltip = ({ active, payload, label }: TooltipProps<any, any>) => {
           borderRadius: "5px",
         }}
       >
-        <p className="label">{`Time: ${format(
-          new Date(label),
+        <p className="label">{`Time: ${formatDate(
+          new Date(label ?? ""),
           "dd.MM.yyyy HH:mm:ss"
         )}`}</p>
         {medianEntry && (
@@ -102,15 +77,9 @@ const CustomTooltip = ({ active, payload, label }: TooltipProps<any, any>) => {
   return null;
 };
 
-interface ChartDataItem {
-  timestamp: string;
-  median: number | undefined;
-  average: number | undefined;
-}
-
 const App = () => {
   const [data, setData] = useState<Holders>();
-  const [chartData, setChartData] = useState<ChartDataItem[]>();
+  const [chartData, setChartData] = useState<ReturnType<typeof buildChartData>>();
   const [selectedAddresses, setSelectedAddresses] = useState<string[]>([]);
   const urlParams = new URLSearchParams(globalThis.location.search);
   const highlightedAddress = urlParams.get("highlight") ?? "";
@@ -121,96 +90,52 @@ const App = () => {
   const [minAmount, setMinAmount] = useState<string>("");
   const [maxAmount, setMaxAmount] = useState<string>("");
   const [filterByMax, setFilterByMax] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string>("");
 
   const debounceTimer = useRef<number | undefined>(undefined);
-
-  useEffect(() => {
-    if (highlightedAddress) {
-      setSelectedAddresses((prev: string[]) => [
-        ...new Set([...prev, highlightedAddress]),
-      ]);
-    }
-  }, [highlightedAddress]);
+  const errorMessage = validateAmountRange(minAmount, maxAmount);
 
   useEffect(() => {
     const selectedFile = `${selectedToken.toLowerCase()}-holders.json`;
+    let cancelled = false;
     fetch(`/${selectedFile}`)
       .then((response) => response.json())
       .then((holders: Holders) => {
+        if (cancelled) return;
         setData(holders);
-        const timestamps = holders.timestamps;
-        const d: ChartDataItem[] = timestamps.map((timestamp) => {
-          const values = Object.keys(holders.accounts).map(
-            (address) => holders.accounts[address][timestamp]
-          );
-          return {
-            timestamp,
-            median: calculateMedian(values),
-            average: calculateAverage(values),
-            ...Object.fromEntries(
-              Object.keys(holders.accounts).map((address) => [
-                address,
-                holders.accounts[address][timestamp],
-              ])
-            ),
-          };
-        });
-        setChartData(d);
-
-        const sortedAddresses = Object.keys(holders.accounts).sort((a, b) => {
-          const diff = holders.accounts[b].now - holders.accounts[a].now;
-          if (diff === 0) {
-            return (
-              holders.accounts[b].maxHoldings - holders.accounts[a].maxHoldings
-            );
-          }
-          return diff;
-        });
-        setSelectedAddresses(sortedAddresses.slice(0, 10));
+        setChartData(buildChartData(holders));
+        const initial = sortAddresses(holders.accounts).slice(0, 10);
+        setSelectedAddresses(
+          highlightedAddress
+            ? [...new Set([...initial, highlightedAddress])]
+            : initial,
+        );
       })
       .catch((error) => {
         console.error("Error loading holders file:", error);
       });
-  }, [selectedToken]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedToken, highlightedAddress]);
 
   useEffect(() => {
     if (debounceTimer.current) {
       clearTimeout(debounceTimer.current);
     }
 
-    const parsedMin =
-      minAmount.trim() !== "" ? parseFloat(minAmount) : undefined;
-    const parsedMax =
-      maxAmount.trim() !== "" ? parseFloat(maxAmount) : undefined;
+    if (errorMessage) return;
 
-    if (minAmount.trim() !== "" && isNaN(Number(minAmount))) {
-      setErrorMessage("Invalid minimum number");
-      return;
-    }
-
-    if (maxAmount.trim() !== "" && isNaN(Number(maxAmount))) {
-      setErrorMessage("Invalid maximum number");
-      return;
-    }
-
-    if (
-      parsedMin !== undefined &&
-      parsedMax !== undefined &&
-      parsedMin >= parsedMax
-    ) {
-      setErrorMessage("Minimum must be less than maximum");
-      return;
-    }
-
-    setErrorMessage("");
-
+    const parsedMin = parseOptionalAmount(minAmount);
+    const parsedMax = parseOptionalAmount(maxAmount);
     if (parsedMin === undefined && parsedMax === undefined) {
       return;
     }
 
     debounceTimer.current = setTimeout(() => {
-      applyFilter(parsedMin, parsedMax);
+      if (!data) return;
+      setSelectedAddresses(
+        filterAddresses(data.accounts, parsedMin, parsedMax, filterByMax),
+      );
     }, 589) as unknown as number;
 
     return () => {
@@ -218,39 +143,7 @@ const App = () => {
         clearTimeout(debounceTimer.current);
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [minAmount, maxAmount, filterByMax]);
-
-  const applyFilter = (parsedMin?: number, parsedMax?: number) => {
-    if (!data) return;
-
-    // Filter addresses based on min/max conditions
-    const filtered = Object.keys(data.accounts).filter((address) => {
-      const value = filterByMax
-        ? data.accounts[address].maxHoldings
-        : data.accounts[address].now;
-
-      // If min and max are set
-      if (parsedMin !== undefined && parsedMax !== undefined) {
-        return value > parsedMin && value < parsedMax;
-      }
-
-      // If only min is set
-      if (parsedMin !== undefined && parsedMax === undefined) {
-        return value > parsedMin;
-      }
-
-      // If only max is set
-      if (parsedMax !== undefined && parsedMin === undefined) {
-        return value < parsedMax;
-      }
-
-      // If neither is set, don't filter
-      return true;
-    });
-
-    setSelectedAddresses(filtered);
-  };
+  }, [minAmount, maxAmount, filterByMax, errorMessage, data]);
 
   const selectableTokens = [
     "ellis",
@@ -388,17 +281,8 @@ const App = () => {
             }}
             value={selectedAddresses}
           >
-            {Object.keys(data.accounts)
-              .sort((a, b) => {
-                const diff = data.accounts[b].now - data.accounts[a].now;
-                if (diff === 0)
-                  return (
-                    data.accounts[b].maxHoldings - data.accounts[a].maxHoldings
-                  );
-                return diff;
-              })
-              .map((address, index) => {
-                const { maxHoldings, now } = data.accounts[address];
+            {sortAddresses(data.accounts).map((address, index) => {
+                const { maxHoldings = 0, now = 0 } = data.accounts[address];
                 return (
                   <option key={address} value={address}>
                     {index + 1}: {address}{" "}
@@ -427,7 +311,7 @@ const App = () => {
           <LineChart width={1100} height={700} data={chartData}>
             <XAxis
               dataKey="timestamp"
-              tickFormatter={(tick) => format(new Date(tick), "dd.MM.")}
+              tickFormatter={(tick) => formatDate(new Date(tick), "dd.MM.")}
               minTickGap={40}
             />
             <YAxis

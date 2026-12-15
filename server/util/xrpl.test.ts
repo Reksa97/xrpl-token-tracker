@@ -7,6 +7,7 @@ import {
   isLedgerMissing,
   isRetryableXrplError,
   ledgerCloseDate,
+  ledgerResult,
   readOnlyRequest,
 } from "./xrpl.ts";
 
@@ -124,6 +125,31 @@ describe("read-only requests", () => {
       ledger_index: 50,
       marker: "page-2",
     });
+  });
+
+  it("rejects an empty response without retrying it", async () => {
+    let calls = 0;
+    const missing: LedgerClient = {
+      request: async () => {
+        calls += 1;
+        return { result: undefined as unknown as Record<string, unknown> };
+      },
+    };
+    await expect(
+      fetchTrustLines(missing, "rIssuer", 1, { sleep: async () => undefined }),
+    ).rejects.toThrow(/account_lines response is empty/);
+    expect(() => ledgerResult(undefined, "Ledger")).toThrow(/Ledger response is empty/);
+    expect(calls).toBe(1);
+
+    const blank: LedgerClient = {
+      request: async () => ({ result: {} }),
+    };
+    await expect(
+      getLedgerIndexData(blank, "validated", { sleep: async () => undefined }),
+    ).rejects.toThrow(/missing a ledger index/);
+    await expect(
+      fetchTrustLines(blank, "rIssuer", "validated", { sleep: async () => undefined }),
+    ).rejects.toThrow(/missing a ledger index/);
   });
 
   it("stops when pagination passes the page limit", async () => {

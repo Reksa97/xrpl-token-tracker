@@ -13,7 +13,7 @@ The layout, the collector, snapshot files, and the test setup are described in
 ## Requirements
 
 Node.js 22 or newer. Continuous integration runs on the current Node.js LTS
-(Node.js 26).
+(the latest Node.js 26 release).
 
 ## Install
 
@@ -58,9 +58,9 @@ as the `x-bithomp-token` header. The process does not print the key.
 `nft` uses `parry`.
 
 - `process` rebuilds `client/public/<token>-holders.json` from `data/`. It
-  sends no ledger command. The command still opens the websocket first, so the
-  rebuild does not start when that connection fails. Running it overwrites the
-  published holders file.
+  does not open a ledger websocket and it sends no ledger command, so the
+  rebuild still runs when the endpoint is unreachable. Running it overwrites
+  the published holders file.
 - `current` stores the validated trust lines for the ledger that was read
 - `previous` walks older ledgers, then rebuilds the holders file. An optional
   ledger index starts the walk. `0` is a real index. A partial number such as

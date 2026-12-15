@@ -75,6 +75,17 @@ export async function readOnlyRequest(
   });
 }
 
+export function ledgerResult(
+  response: { result?: unknown } | undefined,
+  label: string,
+): Record<string, unknown> {
+  const result = response?.result;
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw new Error(`${label} response is empty`);
+  }
+  return result as Record<string, unknown>;
+}
+
 export async function getLedgerIndexData(
   client: LedgerClient,
   ledgerIndex: number | "validated",
@@ -85,8 +96,9 @@ export async function getLedgerIndexData(
     { command: "ledger", ledger_index: ledgerIndex },
     options,
   );
-  const ledger = response.result.ledger;
-  const index = response.result.ledger_index;
+  const result = ledgerResult(response, "Ledger");
+  const ledger = result.ledger;
+  const index = result.ledger_index;
   const closeTime =
     ledger && typeof ledger === "object"
       ? (ledger as { close_time?: unknown }).close_time
@@ -142,7 +154,7 @@ export async function fetchTrustLines(
     if (marker !== undefined) request.marker = marker;
 
     const response = await readOnlyRequest(client, request, options);
-    const result = response.result;
+    const result = ledgerResult(response, "account_lines");
     first ??= result;
 
     const pageIndex = result.ledger_index;

@@ -44,7 +44,7 @@ export function defaultTokenName(
 }
 
 export type CollectorOptions = {
-  client: LedgerClient;
+  client?: LedgerClient;
   mode: string | undefined;
   tokenName: string;
   startLedger?: string;
@@ -80,6 +80,12 @@ export async function runCollector(options: CollectorOptions): Promise<void> {
   const log = options.log ?? console.log;
   const errorLog = options.error ?? console.error;
   const readOptions: ReadOptions = { sleep, maxPages: options.maxPages };
+  const ledgerClient = (): LedgerClient => {
+    if (!options.client) {
+      throw new Error("This mode needs a ledger connection");
+    }
+    return options.client;
+  };
 
   const listTokenFiles = (): string[] => {
     let entries;
@@ -97,12 +103,12 @@ export async function runCollector(options: CollectorOptions): Promise<void> {
   const storeLedgerState = async (ledgerIndex: number | "validated") => {
     const token = tokens[tokenName];
     const page = await fetchTrustLines(
-      options.client,
+      ledgerClient(),
       token.address,
       ledgerIndex,
       readOptions,
     );
-    const info = await getLedgerIndexData(options.client, page.ledgerIndex, readOptions);
+    const info = await getLedgerIndexData(ledgerClient(), page.ledgerIndex, readOptions);
     if (info.index !== page.ledgerIndex) {
       throw new Error(
         `Ledger ${page.ledgerIndex} response returned index ${info.index}`,
@@ -180,7 +186,7 @@ export async function runCollector(options: CollectorOptions): Promise<void> {
     }
     if (startLedgerIndex === undefined) {
       log("No previous files found, starting from the latest ledger");
-      const latest = await getLedgerIndexData(options.client, "validated", readOptions);
+      const latest = await getLedgerIndexData(ledgerClient(), "validated", readOptions);
       startLedgerIndex = latest.index;
     }
 
@@ -246,7 +252,7 @@ export async function runCollector(options: CollectorOptions): Promise<void> {
     await newest();
   } else if (options.mode === "nft") {
     await processNFT({
-      client: options.client,
+      client: ledgerClient(),
       tokenName,
       nftDir: options.nftDir,
       apiToken: options.apiToken,

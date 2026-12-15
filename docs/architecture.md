@@ -28,9 +28,9 @@ would leave those directories is refused.
 `ellis` or `parry`. When the token is omitted, ledger modes use `ellis` and
 `nft` uses `parry`.
 
-The command connects to `XRPL`, or to `wss://s2.ripple.com/` when that variable
-is unset, before it runs the mode. Do not put secrets in the URL. Do not
-commit environment files or keys.
+Ledger modes connect to `XRPL`, or to `wss://s2.ripple.com/` when that variable
+is unset. `process` does not open that connection. Do not put secrets in the
+URL. Do not commit environment files or keys.
 
 The only ledger commands the collector can send are `account_lines`, `ledger`,
 and `account_tx`. Any other command is refused before it is sent. There is no
@@ -58,12 +58,10 @@ has a collection. The result is
 
 ## Process run
 
-`process` does not send a ledger command. It reads `data/<token>-*.json` and
-writes `client/public/<token>-holders.json`.
-
-The `data` command still opens the websocket before it dispatches the mode, so
-`process` does not run when that connection fails. The rebuild itself uses
-only the local snapshot files.
+`process` does not open a ledger websocket and does not send a ledger command.
+It reads `data/<token>-*.json` and writes `client/public/<token>-holders.json`.
+The rebuild uses only the local snapshot files, so it still runs when the
+ledger endpoint is unreachable.
 
 Running `process` overwrites the published holders file. The chart reads that
 file. Leave the published files in place unless a new snapshot set should
@@ -97,9 +95,11 @@ timestamp. The chart fetches `/ellis-holders.json` or `/parry-holders.json`.
 
 ## Development and tests
 
-Node.js 22 or newer. Continuous integration uses Node.js 26. It lints,
-typechecks, runs the tests, and builds the client. It does not deploy, and
-this repository has no GitHub Pages site.
+Node.js 22 or newer. Continuous integration installs the latest Node.js 26
+release. `actions/checkout` and `actions/setup-node` are major version 7, so
+those actions run on Node.js 24. The job lints, typechecks, runs the tests,
+and builds the client. It does not deploy, and this repository has no GitHub
+Pages site.
 
 ```sh
 npm ci
@@ -113,9 +113,12 @@ npm run serve        # http://localhost:8000
 
 `npm test` covers amount parsing, holder math, snapshot filenames, the static
 server, retries, the read-only ledger boundary, the collector, and the chart
-page. Collector tests use an in-memory ledger client. Bithomp tests use a
-stand-in `fetch`. Chart tests render in happy-dom and stub `fetch`, so they
-do not open a socket and they do not read the published holders files.
+page. The `process` command is also run as a child process with socket,
+HTTP, and websocket calls blocked. Collector failure tests use a local mock
+websocket. Other collector tests use an in-memory ledger client. Bithomp
+tests use a stand-in `fetch`. Chart tests render in happy-dom and stub
+`fetch`, so they do not open a socket and they do not read the published
+holders files.
 
 The chart page checks its own colors: text at least 4.5:1 and lines and
 controls at least 3:1, in both color schemes. The chart has a name, a text

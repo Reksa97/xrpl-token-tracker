@@ -7,6 +7,9 @@ Collecting snapshots is read-only. The collector never signs or submits a
 transaction, and it never reads a seed or a wallet. Tests mock the ledger and
 Bithomp. They do not open a websocket and they do not need API keys.
 
+The layout, the collector, snapshot files, and the test setup are described in
+[docs/architecture.md](docs/architecture.md).
+
 ## Requirements
 
 Node.js 22 or newer. Continuous integration runs on the current Node.js LTS
@@ -31,9 +34,12 @@ npm run serve      # static server on http://localhost:8000
 
 `npm run serve` looks in `client/dist` and then `client/public`.
 
-`npm test` covers the holder math, amount parsing, the static server, and the
-collector. The collector tests use an in-memory ledger client. CI runs lint,
-typecheck, the tests, and the production build.
+`npm test` covers the holder math, amount parsing, snapshot filenames, the
+static server, the collector, chart text, and the page's names and keyboard
+path. Collector tests use an in-memory ledger client. Chart tests render in
+happy-dom and stub `fetch`. They do not read the published holders files and
+they do not open a socket. CI runs lint, typecheck, the tests, and the
+production build. CI does not deploy.
 
 ## Safety
 
@@ -51,7 +57,10 @@ as the `x-bithomp-token` header. The process does not print the key.
 `ellis` or `parry`. When the token is omitted, ledger modes use `ellis` and
 `nft` uses `parry`.
 
-- `process` rebuilds `client/public/<token>-holders.json` from `data/`
+- `process` rebuilds `client/public/<token>-holders.json` from `data/`. It
+  sends no ledger command. The command still opens the websocket first, so the
+  rebuild does not start when that connection fails. Running it overwrites the
+  published holders file.
 - `current` stores the validated trust lines for the ledger that was read
 - `previous` walks older ledgers, then rebuilds the holders file. An optional
   ledger index starts the walk. `0` is a real index. A partial number such as
@@ -89,3 +98,18 @@ selection when the address exists. The selection count compares selected
 addresses with the number of accounts. An empty minimum and maximum means no
 amount filter. Clearing both restores the initial selection. An invalid number
 marks only the field that is wrong.
+
+## Accessibility
+
+The page works from the keyboard. A skip link moves to the chart. The chart is
+in the tab order, and the left and right arrow keys move between snapshots.
+The tooltip announces the focused point. A summary under the heading describes
+the range, and "Chart data as a table" lists the start, end, lowest, and
+highest value of each plotted line.
+
+Text, links, and errors are at least 4.5:1 against the page in both the light
+and the dark color scheme. Focus rings, field borders, and chart lines are at
+least 3:1. The median and average lines are not white or cyan, so they stay
+visible on a light page. The average line is dashed. Holder lines use a
+separate palette per scheme.
+`client/src/theme.test.ts` checks the ratios against `client/src/index.css`.

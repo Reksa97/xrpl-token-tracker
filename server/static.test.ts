@@ -1,8 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createStaticServer, listen, resolveStaticFile } from "./static.ts";
+import { createStaticServer, isPathInside, listen, resolveStaticFile } from "./static.ts";
+import { staticRoots } from "./main.ts";
 
 describe("static files", () => {
   const directories: string[] = [];
@@ -79,5 +80,43 @@ describe("static files", () => {
     expect(resolveStaticFile([root], "/%00index.html")).toBeUndefined();
 
     await rm(secret, { force: true });
+  });
+
+  it("serves known content types and refuses a broken or unindexed path", async () => {
+    const root = await tempDir();
+    await writeFile(path.join(root, "app.css"), "body{}");
+    await writeFile(path.join(root, "holders.json"), "{}");
+    await writeFile(path.join(root, "logo.bin"), "x");
+    await mkdir(path.join(root, "nested"));
+    await writeFile(path.join(root, "nested", "index.html"), "nested");
+    await mkdir(path.join(root, "empty-dir"));
+
+    expect(staticRoots("/app")).toEqual([
+      path.join("/app", "client/dist"),
+      path.join("/app", "client/public"),
+    ]);
+    expect(isPathInside("/data/public", "/data/public")).toBe(true);
+    expect(isPathInside("/data/public", "/data/public/holders.json")).toBe(true);
+    expect(isPathInside("/data/public", "/data/secret.txt")).toBe(false);
+    expect(resolveStaticFile([root], "/%")).toBeUndefined();
+    expect(resolveStaticFile([root], "/empty-dir")).toBeUndefined();
+    expect(resolveStaticFile([root], "/nested")).toBe(path.join(root, "nested", "index.html"));
+    expect(resolveStaticFile([root], "/nested/")).toBe(path.join(root, "nested", "index.html"));
+
+    const server = createStaticServer([root]);
+    const port = await listen(server, 0);
+    try {
+      const css = await fetch(`http://127.0.0.1:${port}/app.css`);
+      expect(css.headers.get("content-type")).toBe("text/css; charset=utf-8");
+      const json = await fetch(`http://127.0.0.1:${port}/holders.json`);
+      expect(json.headers.get("content-type")).toBe("application/json; charset=utf-8");
+      const binary = await fetch(`http://127.0.0.1:${port}/logo.bin`);
+      expect(binary.headers.get("content-type")).toBe("application/octet-stream");
+      expect((await fetch(`http://127.0.0.1:${port}/%`)).status).toBe(404);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
   });
 });

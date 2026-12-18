@@ -48,4 +48,45 @@ describe("withRetry", () => {
     ).rejects.toThrow("still busy");
     expect(attempts).toBe(3);
   });
+
+  it("reuses the last delay and treats an empty delay list as zero", async () => {
+    const delays: number[] = [];
+    await expect(
+      withRetry(
+        async () => {
+          throw new RetryableError("busy");
+        },
+        {
+          attempts: 3,
+          delaysMs: [5],
+          sleep: async (ms) => {
+            delays.push(ms);
+          },
+        },
+      ),
+    ).rejects.toThrow("busy");
+    expect(delays).toEqual([5, 5]);
+
+    const zeros: number[] = [];
+    let attempts = 0;
+    await expect(
+      withRetry(
+        async () => {
+          attempts += 1;
+          throw new Error("stop");
+        },
+        {
+          attempts: 2,
+          delaysMs: [],
+          sleep: async (ms) => {
+            zeros.push(ms);
+          },
+          isRetryable: () => true,
+        },
+      ),
+    ).rejects.toThrow("stop");
+    expect(attempts).toBe(2);
+    expect(zeros).toEqual([0]);
+    expect(new RetryableError("again").name).toBe("RetryableError");
+  });
 });

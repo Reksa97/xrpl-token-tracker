@@ -95,4 +95,68 @@ describe("buildHolders", () => {
     ).toThrow(/missing trust lines/);
     expect(buildHolders([])).toEqual({ timestamps: [], accounts: {} });
   });
+
+  it("rejects a broken snapshot before it mixes balances", () => {
+    expect(() => buildHolders([null as unknown as LedgerSnapshot])).toThrow(
+      /Snapshot 1 is not an object/,
+    );
+    expect(() =>
+      buildHolders([{ timestamp: "   ", lines: [] }]),
+    ).toThrow(/missing a timestamp/);
+    expect(() =>
+      buildHolders([
+        {
+          timestamp: "2024-01-01T00:00:00.000Z",
+          lines: [{ account: "", balance: "-1" }],
+        },
+      ]),
+    ).toThrow(/missing an account/);
+    expect(() =>
+      buildHolders([
+        {
+          timestamp: "2024-01-01T00:00:00.000Z",
+          lines: [{ account: "rA", balance: 1 as unknown as string }],
+        },
+      ]),
+    ).toThrow(/missing a balance for rA/);
+    expect(() =>
+      buildHolders([
+        {
+          timestamp: "2024-01-01T00:00:00.000Z",
+          lines: [null as unknown as LedgerSnapshot["lines"][number]],
+        },
+      ]),
+    ).toThrow(/missing an account/);
+
+    const huge = "x".repeat(90);
+    expect(() => holderBalance(huge)).toThrow(
+      new RegExp(`Invalid ledger balance "${"x".repeat(80)}…"`),
+    );
+    expect(holderBalance("0")).toBe(0);
+    expect(holderBalance("-0")).toBe(0);
+  });
+
+  it("keeps one timestamp when two snapshots share it, and records an empty snapshot", () => {
+    const timestamp = "2024-04-01T00:00:00.000Z";
+    const holders = buildHolders([
+      { timestamp, lines: [{ account: "rA", balance: "-10" }] },
+      {
+        timestamp,
+        lines: [
+          { account: "rA", balance: "-4" },
+          { account: "rB", balance: "-1" },
+        ],
+      },
+      { timestamp: "2024-05-01T00:00:00.000Z", lines: [] },
+    ]);
+
+    expect(holders.timestamps).toEqual([timestamp, "2024-05-01T00:00:00.000Z"]);
+    expect(holders.accounts.rA).toMatchObject({
+      maxHoldings: 10,
+      now: 0,
+      [timestamp]: 4,
+    });
+    expect(holders.accounts.rB).toMatchObject({ now: 0, maxHoldings: 1, [timestamp]: 1 });
+    expect(holders.endTimestamp).toBe("2024-05-01T00:00:00.000Z");
+  });
 });

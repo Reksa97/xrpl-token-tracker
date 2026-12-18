@@ -142,6 +142,88 @@ describe("holder chart page", () => {
     expect(document.activeElement?.tagName).toBe("SUMMARY");
   });
 
+  it("reports a failed or unusable holders file", async () => {
+    window.history.replaceState(null, "", "/?token=parry");
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404 })));
+    const { unmount } = render(<App />);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not load parry-holders.json",
+    );
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(error).toHaveBeenCalled();
+    unmount();
+
+    window.history.replaceState(null, "", "/?token=ellis");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ timestamps: [] }),
+      })),
+    );
+    render(<App />);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not load ellis-holders.json",
+    );
+  });
+
+  it("accepts any token case and keeps a highlighted address in the selection", async () => {
+    const accounts: Holders["accounts"] = {};
+    for (let index = 0; index < 12; index += 1) {
+      const address = `r${String(index).padStart(2, "0")}`;
+      accounts[address] = { now: index, maxHoldings: index, [START]: index, [END]: index };
+    }
+    window.history.replaceState(null, "", "/?token=Parry&highlight=r00");
+    const fetchMock = stubFetch({
+      startTimestamp: START,
+      endTimestamp: END,
+      timestamps: [START, END],
+      accounts,
+    });
+    render(<App />);
+    expect(await screen.findByText("Selected addresses: 11 out of 12.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith("/parry-holders.json");
+    expect(document.title).toBe("PARRY holders");
+    expect(screen.getByRole("link", { name: "ELLIS" }).getAttribute("href")).toBe(
+      "?token=ellis&highlight=r00",
+    );
+  });
+
+  it("filters by current or peak balance and restores the initial selection", async () => {
+    window.history.replaceState(null, "", "/?token=parry");
+    const body = holders();
+    body.accounts.rBeta = { now: 5, maxHoldings: 40, [START]: 4, [END]: 5 };
+    stubFetch(body);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("listbox", { name: "Holder addresses" });
+
+    const minimum = screen.getByRole("textbox", { name: "Minimum amount" });
+    await user.type(minimum, "abc");
+    expect(screen.getByRole("alert").textContent).toBe("Invalid minimum number");
+    expect(screen.getByText("Selected addresses: 2 out of 2.")).toBeTruthy();
+
+    await user.clear(minimum);
+    await user.type(minimum, "10");
+    expect(
+      await screen.findByText("Selected addresses: 1 out of 2.", undefined, { timeout: 2000 }),
+    ).toBeTruthy();
+    await user.clear(minimum);
+    expect(
+      await screen.findByText("Selected addresses: 2 out of 2.", undefined, { timeout: 2000 }),
+    ).toBeTruthy();
+
+    await user.type(minimum, "10");
+    expect(
+      await screen.findByText("Selected addresses: 1 out of 2.", undefined, { timeout: 2000 }),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "Filter by maximum holdings" }));
+    expect(
+      await screen.findByText("Selected addresses: 2 out of 2.", undefined, { timeout: 2000 }),
+    ).toBeTruthy();
+  });
+
   it("does not fetch an unknown token", () => {
     window.history.replaceState(null, "", "/?token=other");
     const fetchMock = stubFetch();

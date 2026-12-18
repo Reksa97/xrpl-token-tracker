@@ -31,4 +31,30 @@ describe("ledger amounts", () => {
     expect(addLedgerAmounts("12abc", "1")).toBeUndefined();
     expect(parseLedgerAmount(addLedgerAmounts("0.1", "0.2") ?? "")).toBe(0.3);
   });
+
+  it("accepts a leading sign, a leading dot, and the exponent bounds", () => {
+    expect(normalizeLedgerAmount("+12.50")).toBe("12.5");
+    expect(normalizeLedgerAmount(".5")).toBe("0.5");
+    expect(normalizeLedgerAmount("5.")).toBe("5");
+    expect(normalizeLedgerAmount("-.5")).toBe("-0.5");
+    expect(normalizeLedgerAmount("1E-2")).toBe("0.01");
+    expect(normalizeLedgerAmount("1e+2")).toBe("100");
+    expect(normalizeLedgerAmount("  +0.0 ")).toBe("0");
+    expect(normalizeLedgerAmount("1e+96")).toBe(`1${"0".repeat(96)}`);
+    expect(parseLedgerAmount("+.25")).toBe(0.25);
+    expect(parseLedgerAmount("1e-96")).toBe(1e-96);
+    expect(addLedgerAmounts("1.50", "0.5")).toBe("2");
+    expect(addLedgerAmounts("-0.1", "-0.2")).toBe("-0.3");
+    expect(addLedgerAmounts(" 1 ", "2")).toBe("3");
+    expect(addLedgerAmounts("1", "12abc")).toBeUndefined();
+    expect(addLedgerAmounts("", "1")).toBeUndefined();
+  });
+
+  it("rejects amounts that are too long or too extreme", () => {
+    expect(parseLedgerAmount("1".repeat(41))).toBeUndefined();
+    expect(parseLedgerAmount("1".repeat(40))).toBe(Number("1".repeat(40)));
+    expect(parseLedgerAmount("1e-97")).toBeUndefined();
+    expect(parseLedgerAmount("1e+")).toBeUndefined();
+    expect(normalizeLedgerAmount(".")).toBeUndefined();
+  });
 });

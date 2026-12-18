@@ -59,6 +59,11 @@ export type AirdropTotals = Record<
 
 const exactAmounts = new WeakMap<object, string>();
 
+function unknownRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
 const RARE_TRAIT = "6 Hand";
 const RARE_VALUE = "holding the bear";
 
@@ -110,48 +115,32 @@ function decimalString(value: unknown): string | undefined {
 }
 
 function engineSucceeded(meta: unknown): boolean {
-  if (!meta || typeof meta !== "object") return true;
-  const result = (meta as { TransactionResult?: unknown }).TransactionResult;
+  const record = unknownRecord(meta);
+  if (!record) return true;
+  const result = record.TransactionResult;
   return result === undefined || result === "tesSUCCESS";
 }
 
 export function toAirdropTransactions(transactions: readonly unknown[]): AirdropTransaction[] {
   return transactions.map((tx) => {
-    if (!tx || typeof tx !== "object") return {};
-    const record = tx as {
-      validated?: unknown;
-      hash?: unknown;
-      close_time_iso?: unknown;
-      tx_json?: { Destination?: unknown };
-      tx?: { Destination?: unknown };
-      meta?: { delivered_amount?: unknown; TransactionResult?: unknown };
-    };
-    const payment = record.tx_json ?? record.tx;
+    const record = unknownRecord(tx);
+    if (!record) return {};
+    const payment = unknownRecord(record.tx_json) ?? unknownRecord(record.tx);
     const destination = payment?.Destination;
-    const delivered = record.meta?.delivered_amount;
-    const amount =
-      delivered && typeof delivered === "object"
-        ? (delivered as { currency?: unknown; value?: unknown })
-        : undefined;
+    const meta = unknownRecord(record.meta);
+    const amount = meta ? unknownRecord(meta.delivered_amount) : undefined;
     const value = amount ? decimalString(amount.value) : undefined;
+    const currency = amount && typeof amount.currency === "string" ? amount.currency : undefined;
 
     return {
-      validated: record.validated === true && engineSucceeded(record.meta),
+      validated: record.validated === true && engineSucceeded(meta),
       hash: typeof record.hash === "string" ? record.hash : undefined,
       close_time_iso:
-        typeof record.close_time_iso === "string"
-          ? record.close_time_iso
-          : undefined,
-      tx_json:
-        typeof destination === "string" ? { Destination: destination } : undefined,
+        typeof record.close_time_iso === "string" ? record.close_time_iso : undefined,
+      tx_json: typeof destination === "string" ? { Destination: destination } : undefined,
       meta:
-        amount && (typeof amount.currency === "string" || value !== undefined)
-          ? {
-              delivered_amount: {
-                currency: typeof amount.currency === "string" ? amount.currency : undefined,
-                value,
-              },
-            }
+        amount && (currency !== undefined || value !== undefined)
+          ? { delivered_amount: { currency, value } }
           : undefined,
     };
   });

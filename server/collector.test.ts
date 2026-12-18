@@ -420,4 +420,196 @@ describe("collector", () => {
     ).rejects.toThrow(/Unknown NFT collection "ellis"/);
     expect(fetches).toBe(1);
   });
+
+  it("starts from the validated ledger when no snapshot exists", async () => {
+    const dataDir = await tempDir();
+    const publicDir = await tempDir();
+    const logs: string[] = [];
+    const { client, calls } = mockClient(async (request) => {
+      if (request.command === "ledger") {
+        const index = request.ledger_index === "validated" ? 40 : request.ledger_index;
+        return { ledger_index: index, ledger: { close_time: closeTime } };
+      }
+      return { ledger_index: 40, lines: [{ account: "rA", balance: "-2" }] };
+    });
+
+    await runCollector({
+      ...quiet({
+        log: (...args) => {
+          logs.push(args.map(String).join(" "));
+        },
+      }),
+      client,
+      mode: "previous",
+      tokenName: "ellis",
+      dataDir,
+      publicDir,
+    });
+    expect(logs.some((line) => line.includes("No previous files found"))).toBe(true);
+    expect(calls[0]).toMatchObject({ command: "ledger", ledger_index: "validated" });
+
+    const newestDir = await tempDir();
+    const newestPublic = await tempDir();
+    const newestLogs: string[] = [];
+    const newest = mockClient(async (request) => {
+      if (request.command === "ledger") {
+        return { ledger_index: 40, ledger: { close_time: closeTime } };
+      }
+      return { ledger_index: 40, lines: [{ account: "rA", balance: "-2" }] };
+    });
+    await runCollector({
+      ...quiet({
+        log: (...args) => {
+          newestLogs.push(args.map(String).join(" "));
+        },
+      }),
+      client: newest.client,
+      mode: "newest",
+      tokenName: "ellis",
+      dataDir: newestDir,
+      publicDir: newestPublic,
+    });
+    expect(newestLogs.some((line) => line.includes("No snapshots yet"))).toBe(true);
+    expect(newest.calls[0]).toMatchObject({ command: "account_lines", ledger_index: "validated" });
+    const holders = JSON.parse(await readFile(path.join(newestPublic, "ellis-holders.json"), "utf8"));
+    expect(holders.accounts.rA.now).toBe(2);
+  });
+
+  it("refuses a ledger mode without a client and reports a bad snapshot file", async () => {
+    const dataDir = await tempDir();
+    const publicDir = await tempDir();
+    await expect(
+      runCollector({ ...quiet(), mode: "current", tokenName: "ellis", dataDir, publicDir }),
+    ).rejects.toThrow(/needs a ledger connection/);
+
+    await expect(
+      runCollector({
+        ...quiet(),
+        mode: "process",
+        tokenName: "ellis",
+        dataDir: path.join(dataDir, "missing"),
+        publicDir,
+      }),
+    ).rejects.toThrow(/Cannot read snapshots/);
+
+    await writeFile(path.join(dataDir, "ellis-1.json"), "{");
+    await expect(
+      runCollector({ ...quiet(), mode: "process", tokenName: "ellis", dataDir, publicDir }),
+    ).rejects.toThrow(/Could not parse snapshot ellis-1.json/);
+
+    await writeFile(path.join(dataDir, "ellis-1.json"), "null");
+    await expect(
+      runCollector({ ...quiet(), mode: "process", tokenName: "ellis", dataDir, publicDir }),
+    ).rejects.toThrow(/ellis-1.json is not an object/);
+
+    await writeFile(path.join(dataDir, "ellis-1.json"), JSON.stringify({ timestamp: " " }));
+    await expect(
+      runCollector({ ...quiet(), mode: "process", tokenName: "ellis", dataDir, publicDir }),
+    ).rejects.toThrow(/missing a timestamp/);
+
+    await writeFile(
+      path.join(dataDir, "ellis-1.json"),
+      JSON.stringify({ timestamp: "2024-01-01T00:00:00.000Z" }),
+    );
+    await expect(
+      runCollector({ ...quiet(), mode: "process", tokenName: "ellis", dataDir, publicDir }),
+    ).rejects.toThrow(/missing trust lines/);
+
+    await writeFile(
+      path.join(dataDir, "ellis-1.json"),
+      JSON.stringify({
+        timestamp: "2024-01-01T00:00:00.000Z",
+        lines: [null],
+      }),
+    );
+    await expect(
+      runCollector({ ...quiet(), mode: "process", tokenName: "ellis", dataDir, publicDir }),
+    ).rejects.toThrow(/invalid balance/);
+  });
+
+  it("stops on a ledger mismatch or a transport error and still rebuilds local snapshots", async () => {
+    const dataDir = await tempDir();
+    const publicDir = await tempDir();
+    await writeFile(
+      path.join(dataDir, "ellis-10.json"),
+      JSON.stringify({
+        timestamp: "2024-01-01T00:00:00.000Z",
+        lines: [{ account: "rA", balance: "-6" }],
+      }),
+    );
+    const errors: unknown[] = [];
+    const mismatched = mockClient(async (request) => {
+      if (request.command === "ledger") {
+        return { ledger_index: 11, ledger: { close_time: closeTime } };
+      }
+      return { ledger_index: 10, lines: [] };
+    });
+    await expect(
+      runCollector({
+        ...quiet({
+          error: (...args) => {
+            errors.push(args);
+          },
+        }),
+        client: mismatched.client,
+        mode: "current",
+        tokenName: "ellis",
+        dataDir,
+        publicDir,
+      }),
+    ).rejects.toThrow(/Ledger 10 response returned index 11/);
+    expect(errors).toEqual([]);
+
+    const failed = mockClient(async () => {
+      throw new Error("transport down");
+    });
+    await runCollector({
+      ...quiet({
+        error: (...args) => {
+          errors.push(args);
+        },
+      }),
+      client: failed.client,
+      mode: "previous",
+      tokenName: "ellis",
+      startLedger: "10",
+      dataDir,
+      publicDir,
+    });
+    expect(errors.some((entry) => String(entry).includes("transport down"))).toBe(true);
+    const holders = JSON.parse(await readFile(path.join(publicDir, "ellis-holders.json"), "utf8"));
+    expect(holders.accounts.rA.now).toBe(6);
+
+    await rm(path.join(publicDir, "ellis-holders.json"));
+    const forwardErrors: unknown[] = [];
+    await runCollector({
+      ...quiet({
+        error: (...args) => {
+          forwardErrors.push(args);
+        },
+      }),
+      client: failed.client,
+      mode: "newest",
+      tokenName: "ellis",
+      dataDir,
+      publicDir,
+    });
+    expect(forwardErrors.some((entry) => String(entry).includes("transport down"))).toBe(true);
+    const rebuilt = JSON.parse(await readFile(path.join(publicDir, "ellis-holders.json"), "utf8"));
+    expect(rebuilt.accounts.rA.maxHoldings).toBe(6);
+
+    const empty = await tempDir();
+    const emptyPublic = await tempDir();
+    await runCollector({
+      ...quiet(),
+      mode: "process",
+      tokenName: "ellis",
+      dataDir: empty,
+      publicDir: emptyPublic,
+    });
+    expect(JSON.parse(await readFile(path.join(emptyPublic, "ellis-holders.json"), "utf8"))).toEqual({
+      timestamps: [],
+      accounts: {},
+    });
+  });
 });

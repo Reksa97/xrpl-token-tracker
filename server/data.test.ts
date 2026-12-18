@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { modeNeedsLedger, runDataCommand } from "./data.ts";
+import { ledgerEndpoint, modeNeedsLedger, runDataCommand } from "./data.ts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -59,6 +59,83 @@ describe("process command", () => {
     expect(modeNeedsLedger("newest")).toBe(true);
     expect(modeNeedsLedger("nft")).toBe(true);
     expect(modeNeedsLedger(undefined)).toBe(true);
+  });
+
+  it("uses the XRPL environment value and falls back when it is unset", () => {
+    expect(ledgerEndpoint({})).toBe("wss://s2.ripple.com/");
+    expect(ledgerEndpoint({ XRPL: "wss://ledger.test/" })).toBe("wss://ledger.test/");
+    expect(ledgerEndpoint({ XRPL: "" })).toBe("");
+  });
+
+  it("disconnects after a ledger mode, including when the collector or the socket fails", async () => {
+    const dataDir = await tempDir();
+    const publicDir = await tempDir();
+    let opened = "";
+    let disconnected = 0;
+    const logs: unknown[][] = [];
+    await runDataCommand({
+      mode: "current",
+      xrplUrl: "wss://ledger.test/",
+      dataDir,
+      publicDir,
+      open: async (url) => {
+        opened = url;
+        return {
+          client: {
+            request: async (request) => {
+              if (request.command === "ledger") {
+                return { result: { ledger_index: 15, ledger: { close_time: 0 } } };
+              }
+              return {
+                result: { ledger_index: 15, lines: [{ account: "rA", balance: "-1" }] },
+              };
+            },
+          },
+          disconnect: async () => {
+            disconnected += 1;
+            throw new Error("close failed");
+          },
+        };
+      },
+      log: (...args) => {
+        logs.push(args);
+      },
+      error: () => undefined,
+      sleep: async () => undefined,
+    });
+    expect(opened).toBe("wss://ledger.test/");
+    expect(disconnected).toBe(1);
+    expect(logs[0]).toEqual(["Connecting to XRPL"]);
+    expect(logs.some((line) => String(line[0]).includes("ellis"))).toBe(true);
+    expect(JSON.parse(await readFile(path.join(dataDir, "ellis-15.json"), "utf8")).lines).toEqual([
+      { account: "rA", balance: "-1" },
+    ]);
+
+    disconnected = 0;
+    await expect(
+      runDataCommand({
+        mode: "current",
+        tokenName: "parry",
+        xrplUrl: "wss://ledger.test/",
+        dataDir,
+        publicDir,
+        open: async () => ({
+          client: {
+            request: async () => {
+              throw new Error("boom");
+            },
+          },
+          disconnect: async () => {
+            disconnected += 1;
+            throw new Error("close failed");
+          },
+        }),
+        log: () => undefined,
+        error: () => undefined,
+        sleep: async () => undefined,
+      }),
+    ).rejects.toThrow("boom");
+    expect(disconnected).toBe(1);
   });
 
   it("rebuilds holders without calling the ledger opener", async () => {

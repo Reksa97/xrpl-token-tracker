@@ -1,14 +1,19 @@
+import type { Client } from "xrpl";
 import { describe, expect, it } from "vitest";
 import type { LedgerClient } from "./xrpl.ts";
+import { RetryableError } from "./retry.ts";
 import {
   assertReadOnlyCommand,
   fetchTrustLines,
   getLedgerIndexData,
+  getLedgerIndexTime,
   isLedgerMissing,
   isRetryableXrplError,
   ledgerCloseDate,
   ledgerResult,
   readOnlyRequest,
+  toLedgerClient,
+  xrplErrorCode,
 } from "./xrpl.ts";
 
 function xrplError(code: string, message = code, name = "RippledError"): Error {
@@ -32,10 +37,33 @@ describe("XRPL errors", () => {
     expect(isLedgerMissing(xrplError("lgrNotFound", "missing"))).toBe(true);
     expect(isLedgerMissing(new Error("server said ledgerNotFound"))).toBe(true);
     expect(isLedgerMissing(xrplError("actNotFound", "Account not found."))).toBe(false);
+    expect(isLedgerMissing(null)).toBe(false);
+    expect(isLedgerMissing({ data: { error: "ledgerNotFound" } })).toBe(true);
+    expect(xrplErrorCode(null)).toBeUndefined();
+    expect(xrplErrorCode("tooBusy")).toBeUndefined();
+    expect(xrplErrorCode({ data: null })).toBeUndefined();
+    expect(xrplErrorCode({ data: { error: "" } })).toBeUndefined();
+    expect(xrplErrorCode({ data: { error: 1 } })).toBeUndefined();
+    expect(xrplErrorCode({ data: { error: "tooBusy" } })).toBe("tooBusy");
   });
 
   it("retries busy servers and disconnects, not missing ledgers or bad responses", () => {
     expect(isRetryableXrplError(xrplError("tooBusy", "Server is too busy."))).toBe(true);
+    for (const code of ["noNetwork", "timeout", "slowDown", "disconnected", "serverBusy"]) {
+      expect(isRetryableXrplError(xrplError(code))).toBe(true);
+    }
+    for (const name of [
+      "NotConnectedError",
+      "DisconnectedError",
+      "TimeoutError",
+      "RippledNotInitializedError",
+      "ConnectionError",
+    ]) {
+      const error = new Error("down");
+      error.name = name;
+      expect(isRetryableXrplError(error)).toBe(true);
+    }
+    expect(isRetryableXrplError(new RetryableError("again"))).toBe(true);
     const timeout = new Error("timed out");
     timeout.name = "TimeoutError";
     expect(isRetryableXrplError(timeout)).toBe(true);
@@ -43,6 +71,7 @@ describe("XRPL errors", () => {
     const format = new Error("bad shape");
     format.name = "ResponseFormatError";
     expect(isRetryableXrplError(format)).toBe(false);
+    expect(isRetryableXrplError("tooBusy")).toBe(false);
   });
 });
 
@@ -59,8 +88,25 @@ describe("read-only requests", () => {
     await expect(readOnlyRequest(client, { command: "submit" })).rejects.toThrow(
       /Refusing to send XRPL command/,
     );
+    expect(() => assertReadOnlyCommand(undefined)).toThrow(/Refusing to send XRPL command/);
+    expect(() => assertReadOnlyCommand(1)).toThrow(/"1"/);
     expect(assertReadOnlyCommand("account_lines")).toBeUndefined();
+    expect(assertReadOnlyCommand("ledger")).toBeUndefined();
+    expect(assertReadOnlyCommand("account_tx")).toBeUndefined();
     expect(calls).toEqual([]);
+
+    const transportCalls: unknown[] = [];
+    const adapted = toLedgerClient({
+      request: async (request) => {
+        transportCalls.push(request);
+        return { result: { ledger_index: 1 } };
+      },
+    } as Pick<Client, "request">);
+    await expect(adapted.request({ command: "submit" })).rejects.toThrow(/Refusing/);
+    await expect(adapted.request({ command: "ledger", ledger_index: 1 })).resolves.toMatchObject({
+      result: { ledger_index: 1 },
+    });
+    expect(transportCalls).toEqual([{ command: "ledger", ledger_index: 1 }]);
   });
 
   it("retries tooBusy and then returns the ledger", async () => {
@@ -90,7 +136,7 @@ describe("read-only requests", () => {
     expect(delays).toEqual([200]);
   });
 
-  it("pages trust lines on one pinned ledger and stops on a repeated marker", async () => {
+  it("pages trust lines on one pinned ledger", async () => {
     const calls: Record<string, unknown>[] = [];
     const client: LedgerClient = {
       request: async (request) => {
@@ -150,6 +196,71 @@ describe("read-only requests", () => {
     await expect(
       fetchTrustLines(blank, "rIssuer", "validated", { sleep: async () => undefined }),
     ).rejects.toThrow(/missing a ledger index/);
+    expect(() => ledgerResult({ result: [] }, "Ledger")).toThrow(/Ledger response is empty/);
+
+    const undated: LedgerClient = {
+      request: async () => ({ result: { ledger_index: 4, ledger: {} } }),
+    };
+    await expect(getLedgerIndexData(undated, 4)).rejects.toThrow(/missing a close time/);
+    const fractional: LedgerClient = {
+      request: async () => ({
+        result: { ledger_index: 4.5, ledger: { close_time: 0 } },
+      }),
+    };
+    await expect(getLedgerIndexData(fractional, 4)).rejects.toThrow(/missing a ledger index/);
+
+    const dated: LedgerClient = {
+      request: async () => ({
+        result: { ledger_index: 4, ledger: { close_time: 0 } },
+      }),
+    };
+    await expect(getLedgerIndexTime(dated, 4)).resolves.toEqual(new Date("2000-01-01T00:00:00.000Z"));
+  });
+
+  it("stops trust-line pages on an empty marker, a repeated marker, or a moved ledger", async () => {
+    const stopped: LedgerClient = {
+      request: async () => ({
+        result: { ledger_index: 5, marker: null, lines: [{ account: "rA", balance: "-1" }] },
+      }),
+    };
+    await expect(fetchTrustLines(stopped, "rIssuer", 5)).resolves.toMatchObject({
+      ledgerIndex: 5,
+      lines: [{ account: "rA", balance: "-1" }],
+    });
+
+    const blankMarker: LedgerClient = {
+      request: async () => ({ result: { ledger_index: 5, marker: "", lines: [] } }),
+    };
+    await expect(fetchTrustLines(blankMarker, "rIssuer", 5)).resolves.toMatchObject({
+      lines: [],
+    });
+
+    const missingLines: LedgerClient = {
+      request: async () => ({ result: { ledger_index: 5, lines: "nope" } }),
+    };
+    await expect(fetchTrustLines(missingLines, "rIssuer", 5)).rejects.toThrow(/missing trust lines/);
+
+    const repeated: LedgerClient = {
+      request: async () => ({ result: { ledger_index: 5, marker: "m", lines: [] } }),
+    };
+    await expect(fetchTrustLines(repeated, "rIssuer", 5)).rejects.toThrow(/repeated marker/);
+
+    let page = 0;
+    const moved: LedgerClient = {
+      request: async () => {
+        page += 1;
+        return {
+          result: {
+            ledger_index: page === 1 ? 5 : 6,
+            marker: "next",
+            lines: [],
+          },
+        };
+      },
+    };
+    await expect(fetchTrustLines(moved, "rIssuer", 5)).rejects.toThrow(
+      /Trust line page returned ledger 6, expected 5/,
+    );
   });
 
   it("stops when pagination passes the page limit", async () => {

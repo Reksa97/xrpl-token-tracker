@@ -209,4 +209,49 @@ describe("airdrop totals", () => {
     expect(totals.rLegacy?.amount).toBe(4);
     expect(totals.rOne?.transactions.map((tx) => tx.hash)).toEqual(["N"]);
   });
+
+  it("drops values that are not ledger transactions or amounts", () => {
+    const [blank, text, listed, shaped] = toAirdropTransactions([
+      null,
+      "nope",
+      [],
+      {
+        validated: "true",
+        hash: 12,
+        close_time_iso: 4,
+        tx_json: { Destination: 9 },
+        meta: { delivered_amount: { currency, value: Number.NaN } },
+      },
+    ]);
+    expect(blank).toEqual({});
+    expect(text).toEqual({});
+    expect(listed).toEqual({});
+    expect(shaped).toEqual({
+      validated: false,
+      hash: undefined,
+      close_time_iso: undefined,
+      tx_json: undefined,
+      meta: { delivered_amount: { currency, value: undefined } },
+    });
+
+    const totals = addAirdropTransactions(
+      {},
+      [
+        {
+          validated: true,
+          hash: "NO-DEST",
+          tx_json: {},
+          meta: { delivered_amount: { currency, value: "1" } },
+        },
+        {
+          validated: true,
+          hash: "NO-VALUE",
+          tx_json: { Destination: "rOne" },
+          meta: { delivered_amount: { currency } },
+        },
+      ],
+      currency,
+    );
+    expect(totals).toEqual({});
+  });
 });

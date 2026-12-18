@@ -8,7 +8,7 @@ import {
   prefixedJsonFiles,
 } from "../shared/files.ts";
 import { buildHolders } from "../shared/holders.ts";
-import type { LedgerSnapshot } from "../shared/types.ts";
+import type { LedgerSnapshot, SnapshotLine } from "../shared/types.ts";
 import { processNFT } from "./util/nftAirdropTracker.ts";
 import {
   fetchTrustLines,
@@ -59,6 +59,43 @@ export type CollectorOptions = {
   now?: () => Date;
   maxPages?: number;
 };
+
+function snapshotFromJson(file: string, parsed: unknown): LedgerSnapshot {
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error(`Snapshot ${file} is not an object`);
+  }
+  const record = parsed as Record<string, unknown>;
+  const timestamp = record.timestamp;
+  if (typeof timestamp !== "string" || timestamp.trim() === "") {
+    throw new Error(`Snapshot ${file} is missing a timestamp`);
+  }
+  if (!Array.isArray(record.lines)) {
+    throw new Error(`Snapshot ${file} is missing trust lines`);
+  }
+
+  const lines: SnapshotLine[] = [];
+  for (const line of record.lines) {
+    const entry =
+      line && typeof line === "object" ? (line as Record<string, unknown>) : undefined;
+    const account = entry?.account;
+    const balance = entry?.balance;
+    if (
+      typeof account !== "string" ||
+      typeof balance !== "string" ||
+      parseLedgerAmount(balance) === undefined
+    ) {
+      throw new Error(`Snapshot ${file} has an invalid balance`);
+    }
+    lines.push({ account, balance });
+  }
+
+  const ledgerIndex = record.ledger_index;
+  return {
+    timestamp,
+    lines,
+    ...(typeof ledgerIndex === "number" ? { ledger_index: ledgerIndex } : {}),
+  };
+}
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -139,27 +176,7 @@ export async function runCollector(options: CollectorOptions): Promise<void> {
       } catch {
         throw new Error(`Could not parse snapshot ${file}`);
       }
-      if (!parsed || typeof parsed !== "object") {
-        throw new Error(`Snapshot ${file} is not an object`);
-      }
-      const snapshot = parsed as LedgerSnapshot;
-      if (typeof snapshot.timestamp !== "string" || snapshot.timestamp.trim() === "") {
-        throw new Error(`Snapshot ${file} is missing a timestamp`);
-      }
-      if (!Array.isArray(snapshot.lines)) {
-        throw new Error(`Snapshot ${file} is missing trust lines`);
-      }
-      for (const line of snapshot.lines) {
-        if (
-          !line ||
-          typeof line.account !== "string" ||
-          typeof line.balance !== "string" ||
-          parseLedgerAmount(line.balance) === undefined
-        ) {
-          throw new Error(`Snapshot ${file} has an invalid balance`);
-        }
-      }
-      snapshots.push(snapshot);
+      snapshots.push(snapshotFromJson(file, parsed));
     }
     return snapshots;
   };

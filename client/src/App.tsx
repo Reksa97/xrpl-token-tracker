@@ -106,7 +106,7 @@ const App = () => {
   const [maxAmount, setMaxAmount] = useState<string>("");
   const [filterByMax, setFilterByMax] = useState<boolean>(false);
 
-  const debounceTimer = useRef<number | undefined>(undefined);
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const appliedFilter = useRef({ min: "", max: "" });
   const validation = amountRangeState(minAmount, maxAmount);
   const errorMessage = validation.message;
@@ -175,7 +175,7 @@ const App = () => {
           ? initialSelection(data.accounts, highlightedAddress)
           : filterAddresses(data.accounts, parsedMin, parsedMax, filterByMax),
       );
-    }, delay) as unknown as number;
+    }, delay);
 
     return () => {
       if (debounceTimer.current) {

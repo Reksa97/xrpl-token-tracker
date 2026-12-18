@@ -15,4 +15,10 @@ describe("formatDate", () => {
   it("returns an empty string for an invalid date", () => {
     expect(formatDate(new Date("nope"), "dd.MM.yyyy HH:mm:ss")).toBe("");
   });
+
+  it("keeps text that is not a known token", () => {
+    expect(formatDate(date, "yyyy-MM-dd")).toBe("2024-01-05");
+    expect(formatDate(date, "on yyyy")).toBe("on 2024");
+    expect(formatDate(date, "")).toBe("");
+  });
 });

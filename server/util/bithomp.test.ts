@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bithompRequest, readBithompJson } from "./bithomp.ts";
+import { bithompRequest, isRetryableStatus, readBithompJson } from "./bithomp.ts";
 
 describe("bithompRequest", () => {
   afterEach(() => {
@@ -60,5 +60,34 @@ describe("bithompRequest", () => {
       readBithompJson("https://example.test/nfts", "secret-token", dropped, async () => undefined),
     ).resolves.toEqual({ nfts: [] });
     expect(attempts).toBe(2);
+  });
+
+  it("retries a rate limit and a non-error failure, and keeps a client error", async () => {
+    expect(isRetryableStatus(429)).toBe(true);
+    expect(isRetryableStatus(500)).toBe(true);
+    expect(isRetryableStatus(503)).toBe(true);
+    expect(isRetryableStatus(200)).toBe(false);
+    expect(isRetryableStatus(404)).toBe(false);
+
+    let limited = 0;
+    const rateLimit = async () => {
+      limited += 1;
+      if (limited === 1) return new Response("slow", { status: 429 });
+      return Response.json({ ok: true });
+    };
+    await expect(
+      readBithompJson("https://example.test/nfts", "secret-token", rateLimit, async () => undefined),
+    ).resolves.toEqual({ ok: true });
+    expect(limited).toBe(2);
+
+    let dropped = 0;
+    const broken = async () => {
+      dropped += 1;
+      throw "down";
+    };
+    await expect(
+      readBithompJson("https://example.test/nfts", "secret-token", broken, async () => undefined),
+    ).rejects.toThrow("Bithomp request failed");
+    expect(dropped).toBe(4);
   });
 });

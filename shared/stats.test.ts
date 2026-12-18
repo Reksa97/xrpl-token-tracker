@@ -150,6 +150,51 @@ describe("holder statistics", () => {
     expect(filterAction("10", "", "", "")).toBe("restore");
   });
 
+  it("keeps the input order and treats a missing balance as outside a bound", () => {
+    const values = [4, 1, 3, 2];
+    expect(calculateMedian(values)).toBe(2.5);
+    expect(values).toEqual([4, 1, 3, 2]);
+    expect(calculateMedian([-1, 0, 4])).toBeUndefined();
+    expect(calculateAverage([])).toBeUndefined();
+    expect(formatTokenAmount(Number.POSITIVE_INFINITY)).toBe("");
+    expect(formatTokenAmount(-1500)).toBe("−1.5k");
+
+    const accounts: Holders["accounts"] = {
+      rMissing: { maxHoldings: 5 },
+      rOk: { now: 3, maxHoldings: 3 },
+    };
+    expect(filterAddresses(accounts, 1, undefined, false)).toEqual(["rOk"]);
+    expect(filterAddresses(accounts, undefined, undefined, false).sort()).toEqual([
+      "rMissing",
+      "rOk",
+    ]);
+    expect(filterAddresses(accounts, undefined, 10, true)).toEqual(["rMissing", "rOk"]);
+    expect(sortAddresses({
+      a: { maxHoldings: 1 },
+      b: { maxHoldings: 5 },
+    })).toEqual(["b", "a"]);
+    expect(sortAddresses({
+      a: { now: 1, maxHoldings: 1 },
+      b: { now: 1, maxHoldings: 1 },
+    })).toEqual(["a", "b"]);
+
+    const rows = buildChartData({ timestamps: ["t"], accounts: { rA: { now: 1 } } });
+    expect(rows[0]).toMatchObject({ rA: 0, median: undefined, average: undefined });
+    expect(amountRangeState("", "")).toEqual({
+      message: "",
+      minInvalid: false,
+      maxInvalid: false,
+    });
+    expect(filterAction("nope", "", "", "")).toBe("ignore");
+    expect(filterAction("10", "", "nope", "")).toBe("restore");
+    expect(initialSelection(holders.accounts, "rLarge", 1)).toEqual(["rLarge"]);
+    expect(topHolderEntries([
+      { dataKey: "rA", value: "10" },
+      { dataKey: "rB", value: "2" },
+      { dataKey: "average", value: "100" },
+    ], 1).map((entry) => entry.dataKey)).toEqual(["rA"]);
+  });
+
   it("keeps the ten largest holders in the tooltip", () => {
     const entries = [
       { dataKey: "median", value: 100, name: "median" },

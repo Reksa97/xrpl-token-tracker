@@ -1,5 +1,10 @@
 import { parseLedgerAmount } from "./amount.ts";
-import type { Holders, LedgerSnapshot } from "./types.ts";
+import type { Holders, LedgerSnapshot, SnapshotLine } from "./types.ts";
+
+type ReadySnapshot = {
+  timestamp: string;
+  lines: SnapshotLine[];
+};
 
 /** Issuer trust-line balances are the negative of the holder balance. */
 export function holderBalance(lineBalance: string): number {
@@ -12,31 +17,34 @@ export function holderBalance(lineBalance: string): number {
   return -parsed;
 }
 
+function readySnapshot(snapshot: LedgerSnapshot, index: number): ReadySnapshot {
+  const label = index + 1;
+  if (!snapshot || typeof snapshot !== "object") {
+    throw new Error(`Snapshot ${label} is not an object`);
+  }
+  const timestamp = snapshot.timestamp;
+  if (typeof timestamp !== "string" || timestamp.trim() === "") {
+    throw new Error(`Snapshot ${label} is missing a timestamp`);
+  }
+  if (!Array.isArray(snapshot.lines)) {
+    throw new Error(`Snapshot ${label} is missing trust lines`);
+  }
+  return { timestamp, lines: snapshot.lines };
+}
+
 /**
  * Fold ledger snapshots into the holders file the chart reads.
  * Snapshots are ordered by timestamp. A missing trust line becomes 0.
  * A stored 0 and a negative balance are kept.
  */
 export function buildHolders(snapshots: LedgerSnapshot[]): Holders {
-  const ordered = snapshots.map((snapshot, index) => {
-    const label = index + 1;
-    if (!snapshot || typeof snapshot !== "object") {
-      throw new Error(`Snapshot ${label} is not an object`);
-    }
-    if (typeof snapshot.timestamp !== "string" || snapshot.timestamp.trim() === "") {
-      throw new Error(`Snapshot ${label} is missing a timestamp`);
-    }
-    if (!Array.isArray(snapshot.lines)) {
-      throw new Error(`Snapshot ${label} is missing trust lines`);
-    }
-    return snapshot;
-  });
-  ordered.sort((left, right) => left.timestamp!.localeCompare(right.timestamp!));
+  const ordered = snapshots.map((snapshot, index) => readySnapshot(snapshot, index));
+  ordered.sort((left, right) => left.timestamp.localeCompare(right.timestamp));
 
   const holders: Holders = { timestamps: [], accounts: {} };
 
   ordered.forEach((json, index) => {
-    const timestamp = json.timestamp as string;
+    const timestamp = json.timestamp;
     if (!holders.timestamps.includes(timestamp)) {
       holders.timestamps.push(timestamp);
     }

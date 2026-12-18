@@ -45,6 +45,7 @@ function expectTheme(theme: ThemeColors, css: string) {
 describe("theme contrast", () => {
   it("matches the black and white reference ratios", () => {
     expect(contrastRatio("#000000", "#ffffff")).toBeCloseTo(21, 5);
+    expect(contrastRatio("#ffffff", "#000000")).toBeCloseTo(21, 5);
     expect(contrastRatio("#ffffff", "#ffffff")).toBeCloseTo(1, 5);
   });
 

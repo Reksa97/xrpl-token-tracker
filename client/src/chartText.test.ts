@@ -54,4 +54,49 @@ describe("chart text", () => {
     const [missing] = summarizeSeries(rows, [{ id: "rMissing", label: "rMissing" }]);
     expect(missing).toMatchObject({ start: "n/a", end: "n/a", lowest: "n/a", highest: "n/a" });
   });
+
+  it("describes a chart with no dates, one snapshot, or no selected addresses", () => {
+    expect(
+      chartDescription({
+        token: "ellis",
+        snapshotCount: 1,
+        selectedCount: 0,
+        showMedian: false,
+        showAverage: true,
+      }),
+    ).toContain("across the stored snapshots. 1 snapshot. The chart plots the average of positive balances.");
+    expect(
+      chartDescription({
+        token: "ellis",
+        start: "not-a-date",
+        end: rows[1].timestamp,
+        snapshotCount: 0,
+        selectedCount: 2,
+        showMedian: false,
+        showAverage: false,
+      }),
+    ).toContain("0 snapshots. The chart plots 2 selected addresses.");
+
+    const [median, average, alpha] = summarizeSeries(
+      [
+        { timestamp: "a", median: Number.NaN, average: 0, rAlpha: Number.POSITIVE_INFINITY },
+        { timestamp: "b", median: 4, average: Number.POSITIVE_INFINITY, rAlpha: 1 },
+      ],
+      plottedSeries({ showMedian: true, showAverage: true, addresses: ["rAlpha"] }),
+    );
+    expect(median).toMatchObject({
+      start: formatTokenAmount(4),
+      end: formatTokenAmount(4),
+      lowest: formatTokenAmount(4),
+      highest: formatTokenAmount(4),
+    });
+    expect(average).toMatchObject({
+      start: formatTokenAmount(0),
+      end: formatTokenAmount(0),
+    });
+    expect(alpha).toMatchObject({
+      start: formatTokenAmount(1),
+      end: formatTokenAmount(1),
+    });
+  });
 });

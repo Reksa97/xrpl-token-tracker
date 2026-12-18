@@ -51,5 +51,25 @@ describe("snapshot filenames", () => {
     expect(parseLedgerArg(" 1500 ")).toBe(1500);
     expect(() => parseLedgerArg("12abc")).toThrow(/Invalid ledger index/);
     expect(() => parseLedgerArg("-5")).toThrow(/Invalid ledger index/);
+    expect(parseLedgerArg("01")).toBe(1);
+    expect(() => parseLedgerArg("1e2")).toThrow(/Invalid ledger index/);
+    expect(() => parseLedgerArg("9007199254740993")).toThrow(/Invalid ledger index/);
+  });
+
+  it("escapes a prefix and skips an index that is not a safe integer", () => {
+    expect(ledgerIndexFromFilename("a+b-3.json", "a+b")).toBe(3);
+    expect(ledgerIndexFromFilename("ab-3.json", "a+b")).toBeUndefined();
+    expect(ledgerIndexFromFilename("aXb-3.json", "a+b")).toBeUndefined();
+    expect(ledgerIndexFromFilename("ellis-0.json", "ellis")).toBe(0);
+    expect(ledgerIndexFromFilename("ellis-9007199254740993.json", "ellis")).toBeUndefined();
+    expect(
+      prefixedJsonFiles(
+        [
+          { name: "ellis-9007199254740993.json", isFile: () => true },
+          { name: "ellis-2.json", isFile: () => true },
+        ],
+        "ellis",
+      ),
+    ).toEqual(["ellis-2.json"]);
   });
 });

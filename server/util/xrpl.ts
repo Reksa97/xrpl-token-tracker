@@ -1,5 +1,8 @@
+import type { AccountLinesRequest, AccountTxRequest, Client, LedgerRequest } from "xrpl";
 import { rippleTimeToISOTime } from "xrpl";
 import { RetryableError, withRetry } from "./retry.ts";
+
+type ReadOnlyLedgerRequest = AccountLinesRequest | AccountTxRequest | LedgerRequest;
 
 export type LedgerClient = {
   request: (
@@ -61,6 +64,21 @@ export function assertReadOnlyCommand(command: unknown): void {
   if (typeof command !== "string" || !READ_ONLY_COMMANDS.has(command)) {
     throw new Error(`Refusing to send XRPL command "${String(command)}"`);
   }
+}
+
+function readOnlyLedgerRequest(request: Record<string, unknown>): ReadOnlyLedgerRequest {
+  assertReadOnlyCommand(request.command);
+  return request as ReadOnlyLedgerRequest;
+}
+
+/** Adapt an xrpl.js client to the read-only ledger interface. Other commands are refused. */
+export function toLedgerClient(client: Pick<Client, "request">): LedgerClient {
+  return {
+    request: async (request) => {
+      const response = await client.request(readOnlyLedgerRequest(request));
+      return response as { result: Record<string, unknown> };
+    },
+  };
 }
 
 export async function readOnlyRequest(

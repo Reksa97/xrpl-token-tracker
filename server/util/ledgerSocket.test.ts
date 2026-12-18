@@ -5,7 +5,7 @@ import { Client } from "xrpl";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCollector } from "../collector.ts";
-import type { LedgerClient } from "./xrpl.ts";
+import { toLedgerClient, type LedgerClient } from "./xrpl.ts";
 
 const closeTime = 784447410;
 
@@ -79,10 +79,7 @@ async function mockLedger(onCommand: (command: string) => Step) {
 }
 
 function asLedgerClient(client: Client): LedgerClient {
-  return {
-    request: (request) =>
-      client.request(request as never) as Promise<{ result: Record<string, unknown> }>,
-  };
+  return toLedgerClient(client);
 }
 
 describe("collector failures on a mock websocket", () => {

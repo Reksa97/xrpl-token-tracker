@@ -4,7 +4,7 @@ import {
   type CollectorOptions,
 } from "./collector.ts";
 import { isDirectRun } from "./runtime.ts";
-import type { LedgerClient } from "./util/xrpl.ts";
+import { toLedgerClient, type LedgerClient } from "./util/xrpl.ts";
 
 export { tokens, type TokenName } from "./collector.ts";
 
@@ -26,10 +26,7 @@ export async function openLedger(url: string): Promise<LedgerConnection> {
   const client = new Client(url);
   await client.connect();
   return {
-    client: {
-      request: (request) =>
-        client.request(request as never) as Promise<{ result: Record<string, unknown> }>,
-    },
+    client: toLedgerClient(client),
     disconnect: async () => {
       await client.disconnect();
     },

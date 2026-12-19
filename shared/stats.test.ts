@@ -210,4 +210,16 @@ describe("holder statistics", () => {
     ]);
     expect(topHolderEntries(entries, 1)).toHaveLength(1);
   });
+
+  it("treats equal bounds as exclusive and accepts a scientific amount", () => {
+    expect(filterAddresses(holders.accounts, 4, undefined, false)).toEqual(["rLarge"]);
+    expect(filterAddresses(holders.accounts, undefined, 4, false)).toEqual(["rEmpty"]);
+    expect(filterAddresses(holders.accounts, 4, 40, false)).toEqual([]);
+    expect(validateAmountRange("1e1", "1e2")).toBe("");
+    expect(parseOptionalAmount("1e1")).toBe(10);
+    expect(amountRangeState("1e1", "1e1").message).toBe("Minimum must be less than maximum");
+    expect(filterAction("1e1", "", "", "")).toBe("restore");
+    expect(calculateAverage([5])).toBe(5);
+    expect(calculateMedian([1, 2, 3, 4])).toBe(2.5);
+  });
 });

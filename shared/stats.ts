@@ -27,9 +27,12 @@ export function calculateMedian(values: number[]): number | undefined {
   if (filteredValues.length <= 1) return undefined;
   filteredValues.sort((a, b) => a - b);
   const mid = Math.floor(filteredValues.length / 2);
-  return filteredValues.length % 2 !== 0
-    ? filteredValues[mid]
-    : (filteredValues[mid - 1] + filteredValues[mid]) / 2;
+  const upper = filteredValues[mid];
+  if (upper === undefined) return undefined;
+  if (filteredValues.length % 2 !== 0) return upper;
+  const lower = filteredValues[mid - 1];
+  if (lower === undefined) return undefined;
+  return (lower + upper) / 2;
 }
 
 export function calculateAverage(values: number[]): number | undefined {
@@ -58,16 +61,14 @@ export type ChartRow = {
 export function buildChartData(holders: Holders): ChartRow[] {
   return holders.timestamps.map((timestamp) => {
     const addresses = Object.keys(holders.accounts);
-    const values = addresses.map(
-      (address) => holders.accounts[address][timestamp] ?? 0,
-    );
+    const values = addresses.map((address) => holders.accounts[address]?.[timestamp] ?? 0);
     const row: ChartRow = {
       timestamp,
       median: calculateMedian(values),
       average: calculateAverage(values),
     };
     for (const address of addresses) {
-      row[address] = holders.accounts[address][timestamp] ?? 0;
+      row[address] = holders.accounts[address]?.[timestamp] ?? 0;
     }
     return row;
   });
@@ -146,9 +147,9 @@ export function filterAddresses(
   filterByMax: boolean,
 ): string[] {
   return Object.keys(accounts).filter((address) => {
-    const raw = filterByMax
-      ? accounts[address].maxHoldings
-      : accounts[address].now;
+    const account = accounts[address];
+    if (!account) return false;
+    const raw = filterByMax ? account.maxHoldings : account.now;
     const value = raw ?? Number.NaN;
 
     if (parsedMin !== undefined && parsedMax !== undefined) {
@@ -166,9 +167,9 @@ export function filterAddresses(
 
 export function sortAddresses(accounts: Holders["accounts"]): string[] {
   return Object.keys(accounts).sort((a, b) => {
-    const diff = (accounts[b].now ?? 0) - (accounts[a].now ?? 0);
+    const diff = (accounts[b]?.now ?? 0) - (accounts[a]?.now ?? 0);
     if (diff === 0) {
-      return (accounts[b].maxHoldings ?? 0) - (accounts[a].maxHoldings ?? 0);
+      return (accounts[b]?.maxHoldings ?? 0) - (accounts[a]?.maxHoldings ?? 0);
     }
     return diff;
   });

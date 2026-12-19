@@ -4,6 +4,7 @@ import {
   accumulateNftHolders,
   addAirdropTransactions,
   holdersWithAirdrops,
+  parseNftInput,
   toAirdropTransactions,
   type NftInput,
 } from "../../shared/nft.ts";
@@ -63,7 +64,9 @@ export async function fetchNftPages(
     }
     response = body;
     const record = body as { nfts?: unknown; marker?: unknown };
-    if (Array.isArray(record.nfts)) nfts.push(...(record.nfts as NftInput[]));
+    if (Array.isArray(record.nfts)) {
+      for (const nft of record.nfts) nfts.push(parseNftInput(nft));
+    }
 
     if (typeof record.marker !== "string" || record.marker === "") {
       return { nfts, response: mergeNftResponse(response, nfts) };

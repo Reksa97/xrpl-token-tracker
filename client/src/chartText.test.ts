@@ -10,18 +10,20 @@ const rows: ChartRow[] = [
 
 describe("chart text", () => {
   it("describes the plotted lines and the snapshot range", () => {
+    const start = rows[0]?.timestamp;
+    const end = rows[1]?.timestamp;
     const text = chartDescription({
       token: "parry",
-      start: rows[0].timestamp,
-      end: rows[1].timestamp,
+      start,
+      end,
       snapshotCount: rows.length,
       selectedCount: 1,
       showMedian: true,
       showAverage: true,
     });
     expect(text).toContain("PARRY holder balances");
-    expect(text).toContain(formatDate(new Date(rows[0].timestamp), "dd.MM.yyyy"));
-    expect(text).toContain(formatDate(new Date(rows[1].timestamp), "dd.MM.yyyy"));
+    expect(text).toContain(formatDate(new Date(start ?? ""), "dd.MM.yyyy"));
+    expect(text).toContain(formatDate(new Date(end ?? ""), "dd.MM.yyyy"));
     expect(text).toContain("2 snapshots");
     expect(text).toContain("the median and the average of positive balances, and 1 selected address");
     expect(text).toContain("The table lists each plotted series");
@@ -69,7 +71,7 @@ describe("chart text", () => {
       chartDescription({
         token: "ellis",
         start: "not-a-date",
-        end: rows[1].timestamp,
+        end: rows[1]?.timestamp,
         snapshotCount: 0,
         selectedCount: 2,
         showMedian: false,

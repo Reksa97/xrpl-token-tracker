@@ -85,6 +85,11 @@ describe("NFT collection pages", () => {
       }),
     ).rejects.toThrow(/page limit/);
     expect(pages).toBe(2);
+
+    const ownerless = async () => jsonResponse({ nfts: [{ nftokenID: "A" }] });
+    await expect(
+      fetchNftPages("rIssuer", 33, "secret-token", ownerless, { sleep: async () => undefined }),
+    ).rejects.toThrow(/missing an owner/);
   });
 
   it("requires a known collection and an API token before any request", async () => {

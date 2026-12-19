@@ -16,7 +16,10 @@ const lightCss = stylesheet.slice(lightStart);
 function properties(css: string): Map<string, string> {
   const found = new Map<string, string>();
   for (const match of css.matchAll(/(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})/g)) {
-    found.set(match[1], match[2].toLowerCase());
+    const name = match[1];
+    const color = match[2];
+    if (!name || !color) continue;
+    found.set(name, color.toLowerCase());
   }
   return found;
 }

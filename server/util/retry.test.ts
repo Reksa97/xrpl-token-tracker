@@ -89,4 +89,24 @@ describe("withRetry", () => {
     expect(zeros).toEqual([0]);
     expect(new RetryableError("again").name).toBe("RetryableError");
   });
+
+  it("uses the default four attempts and the 200, 500, 1000 delay steps", async () => {
+    const delays: number[] = [];
+    let attempts = 0;
+    await expect(
+      withRetry(
+        async () => {
+          attempts += 1;
+          throw new RetryableError("busy");
+        },
+        {
+          sleep: async (ms) => {
+            delays.push(ms);
+          },
+        },
+      ),
+    ).rejects.toThrow("busy");
+    expect(attempts).toBe(4);
+    expect(delays).toEqual([200, 500, 1000]);
+  });
 });

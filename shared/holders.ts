@@ -1,5 +1,5 @@
 import { parseLedgerAmount } from "./amount.ts";
-import type { Holders, LedgerSnapshot, SnapshotLine } from "./types.ts";
+import type { AccountHoldings, Holders, LedgerSnapshot, SnapshotLine } from "./types.ts";
 
 type ReadySnapshot = {
   timestamp: string;
@@ -69,11 +69,61 @@ export function buildHolders(snapshots: LedgerSnapshot[]): Holders {
 
   for (const accountName of Object.keys(holders.accounts)) {
     const account = holders.accounts[accountName];
+    if (!account) continue;
     for (const timestamp of holders.timestamps) {
       if (account[timestamp] === undefined) account[timestamp] = 0;
     }
     if (account.now === undefined) account.now = 0;
   }
 
+  return holders;
+}
+
+function unknownRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+/** Parse a published holders file. Rejects a missing account map or a non-numeric balance. */
+export function parseHolders(value: unknown): Holders {
+  const record = unknownRecord(value);
+  if (!record) throw new Error("Holders file is not an object");
+  if (!Array.isArray(record.timestamps)) {
+    throw new Error("Holders file is missing timestamps");
+  }
+
+  const timestamps: string[] = [];
+  for (const timestamp of record.timestamps) {
+    if (typeof timestamp !== "string" || timestamp.trim() === "") {
+      throw new Error("Holders file has an invalid timestamp");
+    }
+    timestamps.push(timestamp);
+  }
+
+  const accountsRecord = unknownRecord(record.accounts);
+  if (!accountsRecord) throw new Error("Holders file is missing accounts");
+
+  const accounts: Holders["accounts"] = {};
+  for (const [address, holdings] of Object.entries(accountsRecord)) {
+    if (address === "") throw new Error("Holders file has an empty account");
+    const entry = unknownRecord(holdings);
+    if (!entry) throw new Error(`Holders file has an invalid account ${address}`);
+    const parsed: AccountHoldings = {};
+    for (const [key, amount] of Object.entries(entry)) {
+      if (typeof amount !== "number" || !Number.isFinite(amount)) {
+        throw new Error(`Holders file has an invalid balance for ${address}`);
+      }
+      parsed[key] = amount;
+    }
+    accounts[address] = parsed;
+  }
+
+  const holders: Holders = { timestamps, accounts };
+  if (typeof record.startTimestamp === "string" && record.startTimestamp.trim() !== "") {
+    holders.startTimestamp = record.startTimestamp;
+  }
+  if (typeof record.endTimestamp === "string" && record.endTimestamp.trim() !== "") {
+    holders.endTimestamp = record.endTimestamp;
+  }
   return holders;
 }

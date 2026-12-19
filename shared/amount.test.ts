@@ -57,4 +57,15 @@ describe("ledger amounts", () => {
     expect(parseLedgerAmount("1e+")).toBeUndefined();
     expect(normalizeLedgerAmount(".")).toBeUndefined();
   });
+
+  it("keeps exponent and scale edges exact, and rejects a non-finite chart value", () => {
+    expect(normalizeLedgerAmount("1e-96")).toBe(`0.${"0".repeat(95)}1`);
+    expect(normalizeLedgerAmount("-1.20e+2")).toBe("-120");
+    expect(normalizeLedgerAmount("000")).toBe("0");
+    expect(parseLedgerAmount("1e96")).toBe(1e96);
+    expect(addLedgerAmounts("1.25", "2.75")).toBe("4");
+    expect(addLedgerAmounts("1e-2", "2e-2")).toBe("0.03");
+    expect(addLedgerAmounts("1e96", "1")).toBe(`1${"0".repeat(95)}1`);
+    expect(addLedgerAmounts("1e+97", "1")).toBeUndefined();
+  });
 });

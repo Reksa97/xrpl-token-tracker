@@ -166,6 +166,23 @@ describe("holder chart page", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Could not load ellis-holders.json",
     );
+    cleanup();
+
+    window.history.replaceState(null, "", "/?token=parry");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          timestamps: [START],
+          accounts: { rAlpha: { now: "20" } },
+        }),
+      })),
+    );
+    render(<App />);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not load parry-holders.json",
+    );
   });
 
   it("accepts any token case and keeps a highlighted address in the selection", async () => {

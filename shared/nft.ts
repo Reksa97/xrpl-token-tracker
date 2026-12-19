@@ -74,6 +74,46 @@ export function isRareNft(attributes: NftAttribute[] | undefined): boolean {
   );
 }
 
+function parseNftAttribute(value: unknown): NftAttribute | undefined {
+  const record = unknownRecord(value);
+  if (!record) return undefined;
+  const attribute: NftAttribute = {};
+  if (typeof record.trait_type === "string") attribute.trait_type = record.trait_type;
+  if (typeof record.value === "string") attribute.value = record.value;
+  return attribute;
+}
+
+/** Read one Bithomp NFT. An entry without an owner cannot be counted. */
+export function parseNftInput(value: unknown): NftInput {
+  const record = unknownRecord(value);
+  if (!record) throw new Error("NFT entry is not an object");
+  if (typeof record.owner !== "string" || record.owner.trim() === "") {
+    throw new Error("NFT entry is missing an owner");
+  }
+
+  const nft: NftInput = { owner: record.owner };
+  if (typeof record.nftokenID === "string") nft.nftokenID = record.nftokenID;
+  if (typeof record.issuedAt === "string" || typeof record.issuedAt === "number") {
+    nft.issuedAt = record.issuedAt;
+  }
+
+  const metadata = unknownRecord(record.metadata);
+  if (metadata) {
+    const attributes: NftAttribute[] = [];
+    if (Array.isArray(metadata.attributes)) {
+      for (const attribute of metadata.attributes) {
+        const parsed = parseNftAttribute(attribute);
+        if (parsed) attributes.push(parsed);
+      }
+    }
+    nft.metadata = {
+      ...(typeof metadata.name === "string" ? { name: metadata.name } : {}),
+      attributes,
+    };
+  }
+  return nft;
+}
+
 export function accumulateNftHolders(nfts: NftInput[]): {
   holders: Record<string, HolderAccumulator>;
   summarized: { owner: string; name?: string; issuedAt?: string | number }[];

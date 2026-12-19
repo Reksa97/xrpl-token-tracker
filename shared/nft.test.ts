@@ -4,6 +4,7 @@ import {
   addAirdropTransactions,
   holdersWithAirdrops,
   isRareNft,
+  parseNftInput,
   toAirdropTransactions,
   type AirdropTransaction,
 } from "./nft.ts";
@@ -55,6 +56,36 @@ describe("NFT holders", () => {
       rareNftAmount: 0,
       normalNftAmount: 1,
     });
+  });
+
+  it("parses a Bithomp NFT and rejects an entry without an owner", () => {
+    expect(
+      parseNftInput({
+        owner: "rOne",
+        nftokenID: "A",
+        issuedAt: 12,
+        metadata: {
+          name: "Parry perch #1",
+          attributes: [
+            { trait_type: "6 Hand", value: "holding the bear" },
+            "skip",
+            { trait_type: 1, value: "empty" },
+          ],
+        },
+      }),
+    ).toMatchObject({
+      owner: "rOne",
+      nftokenID: "A",
+      issuedAt: 12,
+      metadata: { name: "Parry perch #1" },
+    });
+    expect(isRareNft(parseNftInput({
+      owner: "rOne",
+      metadata: { attributes: [{ trait_type: "6 Hand", value: "holding the bear" }] },
+    }).metadata?.attributes)).toBe(true);
+    expect(() => parseNftInput(null)).toThrow(/not an object/);
+    expect(() => parseNftInput({ nftokenID: "A" })).toThrow(/missing an owner/);
+    expect(() => parseNftInput({ owner: "  " })).toThrow(/missing an owner/);
   });
 });
 
@@ -204,6 +235,9 @@ describe("airdrop totals", () => {
     expect(legacy?.tx_json?.Destination).toBe("rLegacy");
     expect(failed?.validated).toBe(false);
 
+    if (!numeric || !legacy || !failed || !invalid) {
+      throw new Error("expected four parsed transactions");
+    }
     const totals = addAirdropTransactions({}, [numeric, legacy, failed, invalid], currency);
     expect(totals.rOne?.amount).toBe(2);
     expect(totals.rLegacy?.amount).toBe(4);

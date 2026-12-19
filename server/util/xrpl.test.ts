@@ -283,4 +283,36 @@ describe("read-only requests", () => {
     ).rejects.toThrow(/page limit/);
     expect(page).toBe(2);
   });
+
+  it("retries tooBusy until the attempts run out, and never retries a missing ledger", async () => {
+    const delays: number[] = [];
+    let busyCalls = 0;
+    const busy: LedgerClient = {
+      request: async () => {
+        busyCalls += 1;
+        throw xrplError("tooBusy", "Server is too busy.");
+      },
+    };
+    await expect(
+      getLedgerIndexData(busy, 10, {
+        sleep: async (ms) => {
+          delays.push(ms);
+        },
+      }),
+    ).rejects.toThrow(/too busy/i);
+    expect(busyCalls).toBe(4);
+    expect(delays).toEqual([200, 500, 1000]);
+
+    let missingCalls = 0;
+    const missing: LedgerClient = {
+      request: async () => {
+        missingCalls += 1;
+        throw xrplError("ledgerNotFound", "The ledger does not exist.");
+      },
+    };
+    await expect(
+      fetchTrustLines(missing, "rIssuer", 10, { sleep: async () => undefined }),
+    ).rejects.toThrow(/does not exist/);
+    expect(missingCalls).toBe(1);
+  });
 });

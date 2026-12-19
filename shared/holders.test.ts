@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHolders, holderBalance } from "./holders.ts";
+import { buildHolders, holderBalance, parseHolders } from "./holders.ts";
 import type { LedgerSnapshot } from "./types.ts";
 
 describe("buildHolders", () => {
@@ -158,5 +158,40 @@ describe("buildHolders", () => {
     });
     expect(holders.accounts.rB).toMatchObject({ now: 0, maxHoldings: 1, [timestamp]: 1 });
     expect(holders.endTimestamp).toBe("2024-05-01T00:00:00.000Z");
+  });
+});
+
+describe("parseHolders", () => {
+  it("accepts a published holders file and keeps finite balances", () => {
+    const holders = parseHolders({
+      startTimestamp: "2024-01-01T00:00:00.000Z",
+      endTimestamp: "2024-01-02T00:00:00.000Z",
+      timestamps: ["2024-01-01T00:00:00.000Z", "2024-01-02T00:00:00.000Z"],
+      accounts: {
+        rA: { now: 4, maxHoldings: 10, "2024-01-01T00:00:00.000Z": 10 },
+      },
+    });
+    expect(holders.accounts.rA).toMatchObject({ now: 4, maxHoldings: 10 });
+    expect(holders.startTimestamp).toBe("2024-01-01T00:00:00.000Z");
+  });
+
+  it("rejects a missing account map, a non-numeric balance, and a blank timestamp", () => {
+    expect(() => parseHolders(null)).toThrow(/not an object/);
+    expect(() => parseHolders({ timestamps: [] })).toThrow(/missing accounts/);
+    expect(() => parseHolders({ accounts: [] , timestamps: [] })).toThrow(/missing accounts/);
+    expect(() => parseHolders({ accounts: {}, timestamps: "nope" })).toThrow(/missing timestamps/);
+    expect(() => parseHolders({ accounts: {}, timestamps: [" "] })).toThrow(/invalid timestamp/);
+    expect(() =>
+      parseHolders({ accounts: { rA: { now: "4" } }, timestamps: [] }),
+    ).toThrow(/invalid balance for rA/);
+    expect(() =>
+      parseHolders({ accounts: { rA: { now: Number.NaN } }, timestamps: [] }),
+    ).toThrow(/invalid balance for rA/);
+    expect(() => parseHolders({ accounts: { "": { now: 1 } }, timestamps: [] })).toThrow(
+      /empty account/,
+    );
+    expect(() => parseHolders({ accounts: { rA: null }, timestamps: [] })).toThrow(
+      /invalid account rA/,
+    );
   });
 });

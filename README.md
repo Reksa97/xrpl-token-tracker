@@ -38,8 +38,9 @@ npm run serve      # static server on http://localhost:8000
 static server, the collector, chart text, and the page's names and keyboard
 path. Collector tests use an in-memory ledger client. Chart tests render in
 happy-dom and stub `fetch`. They do not read the published holders files and
-they do not open a socket. CI runs lint, typecheck, the tests, and the
-production build. CI does not deploy.
+they do not open a socket. A holders file with a non-numeric balance is
+rejected. CI runs lint, typecheck, the tests, and the production build. CI
+does not deploy.
 
 ## Safety
 

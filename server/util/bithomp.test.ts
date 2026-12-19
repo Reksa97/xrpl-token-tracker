@@ -90,4 +90,20 @@ describe("bithompRequest", () => {
     ).rejects.toThrow("Bithomp request failed");
     expect(dropped).toBe(4);
   });
+
+  it("gives up after four rate-limit replies and records the retry delays", async () => {
+    const delays: number[] = [];
+    let attempts = 0;
+    const limited = async () => {
+      attempts += 1;
+      return new Response("slow", { status: 429 });
+    };
+    await expect(
+      readBithompJson("https://example.test/nfts", "secret-token", limited, async (ms) => {
+        delays.push(ms);
+      }),
+    ).rejects.toThrow(/status 429/);
+    expect(attempts).toBe(4);
+    expect(delays).toEqual([200, 500, 1000]);
+  });
 });

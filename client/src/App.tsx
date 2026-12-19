@@ -15,6 +15,7 @@ import {
   type ChartRow,
   type HolderEntry,
 } from "../../shared/stats.ts";
+import { parseHolders } from "../../shared/holders.ts";
 import type { Holders } from "../../shared/types.ts";
 import {
   CHART_KEYBOARD_HELP,
@@ -125,13 +126,10 @@ const App = () => {
     fetch(`/${selectedFile}`)
       .then(async (response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json() as Promise<Holders>;
+        return parseHolders(await response.json());
       })
       .then((holders) => {
         if (cancelled) return;
-        if (!holders?.accounts || !Array.isArray(holders.timestamps)) {
-          throw new Error("Holders file is missing accounts");
-        }
         setLoadError("");
         setData(holders);
         setChartData(buildChartData(holders));
@@ -345,7 +343,7 @@ const App = () => {
               }}
             >
               {sortAddresses(data.accounts).map((address, index) => {
-                const { maxHoldings = 0, now = 0 } = data.accounts[address];
+                const { maxHoldings = 0, now = 0 } = data.accounts[address] ?? {};
                 return (
                   <option key={address} value={address}>
                     {index + 1}: {address}{" "}

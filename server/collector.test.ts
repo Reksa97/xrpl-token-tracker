@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultTokenName, runCollector } from "./collector.ts";
+import { defaultTokenName, isTokenName, LEDGER_PAUSE_MS, runCollector } from "./collector.ts";
 import type { LedgerClient } from "./util/xrpl.ts";
 
 const currency = "5041525259000000000000000000000000000000";
@@ -62,6 +62,9 @@ describe("collector", () => {
     expect(defaultTokenName("nft", undefined)).toBe("parry");
     expect(defaultTokenName("current", undefined)).toBe("ellis");
     expect(defaultTokenName("nft", " ELLIS ")).toBe("ellis");
+    expect(isTokenName("ellis")).toBe(true);
+    expect(isTokenName("parry")).toBe(true);
+    expect(isTokenName("other")).toBe(false);
   });
 
   it("stores every trust-line page on the pinned ledger", async () => {
@@ -524,7 +527,18 @@ describe("collector", () => {
     );
     await expect(
       runCollector({ ...quiet(), mode: "process", tokenName: "ellis", dataDir, publicDir }),
-    ).rejects.toThrow(/invalid balance/);
+    ).rejects.toThrow(/missing an account/);
+
+    await writeFile(
+      path.join(dataDir, "ellis-1.json"),
+      JSON.stringify({
+        timestamp: "2024-01-01T00:00:00.000Z",
+        lines: [{ account: "  ", balance: "-1" }],
+      }),
+    );
+    await expect(
+      runCollector({ ...quiet(), mode: "process", tokenName: "ellis", dataDir, publicDir }),
+    ).rejects.toThrow(/ellis-1.json is missing an account/);
   });
 
   it("stops on a ledger mismatch or a transport error and still rebuilds local snapshots", async () => {
@@ -611,5 +625,42 @@ describe("collector", () => {
       timestamps: [],
       accounts: {},
     });
+  });
+
+  it("pauses between stored ledgers and does not retry a missing ledger", async () => {
+    const dataDir = await tempDir();
+    const publicDir = await tempDir();
+    const delays: number[] = [];
+    let lineCalls = 0;
+    const { client, calls } = mockClient(async (request) => {
+      if (request.command === "ledger") {
+        return { ledger_index: request.ledger_index, ledger: { close_time: closeTime } };
+      }
+      lineCalls += 1;
+      if (request.ledger_index === 3000) {
+        return { ledger_index: 3000, lines: [{ account: "rA", balance: "-4" }] };
+      }
+      throw missingLedger();
+    });
+
+    await runCollector({
+      ...quiet({
+        sleep: async (ms) => {
+          delays.push(ms);
+        },
+      }),
+      client,
+      mode: "previous",
+      tokenName: "ellis",
+      startLedger: "3000",
+      dataDir,
+      publicDir,
+    });
+
+    expect(lineCalls).toBe(2);
+    expect(calls.filter((call) => call.command === "account_lines")).toHaveLength(2);
+    expect(delays).toEqual([LEDGER_PAUSE_MS]);
+    const holders = JSON.parse(await readFile(path.join(publicDir, "ellis-holders.json"), "utf8"));
+    expect(holders.accounts.rA.now).toBe(4);
   });
 });

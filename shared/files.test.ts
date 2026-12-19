@@ -71,5 +71,8 @@ describe("snapshot filenames", () => {
         "ellis",
       ),
     ).toEqual(["ellis-2.json"]);
+    expect(parseLedgerArg("")).toBeUndefined();
+    expect(() => parseLedgerArg("+1")).toThrow(/Invalid ledger index/);
+    expect(() => parseLedgerArg("1.0")).toThrow(/Invalid ledger index/);
   });
 });

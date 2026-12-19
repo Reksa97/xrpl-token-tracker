@@ -34,6 +34,10 @@ export const tokens = {
 
 export type TokenName = keyof typeof tokens;
 
+export function isTokenName(value: string): value is TokenName {
+  return Object.hasOwn(tokens, value);
+}
+
 export function defaultTokenName(
   mode: string | undefined,
   requested: string | undefined,
@@ -79,11 +83,10 @@ function snapshotFromJson(file: string, parsed: unknown): LedgerSnapshot {
       line && typeof line === "object" ? (line as Record<string, unknown>) : undefined;
     const account = entry?.account;
     const balance = entry?.balance;
-    if (
-      typeof account !== "string" ||
-      typeof balance !== "string" ||
-      parseLedgerAmount(balance) === undefined
-    ) {
+    if (typeof account !== "string" || account.trim() === "") {
+      throw new Error(`Snapshot ${file} is missing an account`);
+    }
+    if (typeof balance !== "string" || parseLedgerAmount(balance) === undefined) {
       throw new Error(`Snapshot ${file} has an invalid balance`);
     }
     lines.push({ account, balance });
@@ -104,8 +107,8 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 export async function runCollector(options: CollectorOptions): Promise<void> {
-  const tokenName = options.tokenName.trim().toLowerCase() as TokenName;
-  if (!tokens[tokenName]) {
+  const tokenName = options.tokenName.trim().toLowerCase();
+  if (!isTokenName(tokenName)) {
     throw new Error(
       `Invalid token name. Supported tokens: ${Object.keys(tokens).join(", ")}`,
     );

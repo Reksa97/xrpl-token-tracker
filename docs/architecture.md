@@ -20,7 +20,9 @@ transaction, and it never reads a seed or a wallet.
 | `nft_data/` | NFT holder files. The chart does not read this directory. |
 
 `npm run serve` looks in `client/dist` and then `client/public`. A request that
-would leave those directories is refused.
+would leave those directories is refused, including a symlink whose target is
+outside them. A file that exists but cannot be read returns an error and the
+server keeps running.
 
 ## Read-only collection
 

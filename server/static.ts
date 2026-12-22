@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import {
   createServer,
   type IncomingMessage,
@@ -34,6 +34,14 @@ export function isPathInside(root: string, candidate: string): boolean {
   );
 }
 
+function realPathInside(root: string, file: string): boolean {
+  try {
+    return isPathInside(realpathSync(root), realpathSync(file));
+  } catch {
+    return false;
+  }
+}
+
 function existingFile(candidate: string): string | undefined {
   if (!existsSync(candidate)) return undefined;
   const stat = statSync(candidate);
@@ -64,7 +72,7 @@ export function resolveStaticFile(
     const candidate = path.resolve(rootResolved, relativePath);
     if (!isPathInside(rootResolved, candidate)) continue;
     const file = existingFile(candidate);
-    if (file) return file;
+    if (file && realPathInside(rootResolved, file)) return file;
   }
   return undefined;
 }
@@ -95,12 +103,26 @@ function serveStatic(
 
   const type =
     CONTENT_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
-  response.writeHead(200, { "Content-Type": type });
   if (request.method === "HEAD") {
+    response.writeHead(200, { "Content-Type": type });
     response.end();
     return;
   }
-  createReadStream(file).pipe(response);
+
+  const stream = createReadStream(file);
+  stream.on("error", () => {
+    if (response.headersSent) {
+      response.destroy();
+      return;
+    }
+    response.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+    response.end("Could not read file");
+  });
+  stream.once("open", () => {
+    if (response.headersSent || response.writableEnded) return;
+    response.writeHead(200, { "Content-Type": type });
+    stream.pipe(response);
+  });
 }
 
 export function listen(server: Server, port: number): Promise<number> {

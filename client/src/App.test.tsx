@@ -83,7 +83,7 @@ describe("holder chart page", () => {
     expect(list.getAttribute("aria-describedby")).toContain("holders-help");
     expect(screen.getByText(SELECT_KEYBOARD_HELP)).toBeTruthy();
 
-    const chart = screen.getByRole("img", { name: "PARRY holder balances" });
+    const chart = await screen.findByRole("img", { name: "PARRY holder balances" });
     expect(chart.querySelector("desc")?.textContent).toContain("2 snapshots");
     expect(chart.getAttribute("tabindex")).toBe("0");
     const figure = screen.getByRole("figure", { name: "Balance history" });
@@ -124,7 +124,7 @@ describe("holder chart page", () => {
     expect(minimum.getAttribute("aria-describedby")).toBe("amount-error");
     expect(maximum.getAttribute("aria-invalid")).toBe("false");
 
-    const chart = screen.getByRole("img", { name: "ELLIS holder balances" });
+    const chart = await screen.findByRole("img", { name: "ELLIS holder balances" });
     expect(screen.getByText(CHART_KEYBOARD_HELP)).toBeTruthy();
     await user.tab();
     expect(document.activeElement).toBe(maximum);

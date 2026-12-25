@@ -121,8 +121,9 @@ websocket. Other collector tests use an in-memory ledger client. Bithomp
 tests use a stand-in `fetch`. Chart tests render in happy-dom and stub
 `fetch`, so they do not open a socket and they do not read the published
 holders files. The chart rejects a holders file whose accounts are missing
-or whose balances are not finite numbers. An NFT page entry without an owner
-is refused.
+or whose balances are not finite numbers. An NFT page without an NFT list,
+or an entry without an owner, is refused. An empty `account_tx` result is
+refused the same way as an empty ledger response.
 
 The chart page checks its own colors: text at least 4.5:1 and lines and
 controls at least 3:1, in both color schemes. The chart has a name, a text

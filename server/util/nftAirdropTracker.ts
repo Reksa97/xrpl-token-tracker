@@ -11,6 +11,7 @@ import {
 import { readBithompJson } from "./bithomp.ts";
 import {
   getLedgerIndexData,
+  ledgerResult,
   readOnlyRequest,
   type LedgerClient,
   type ReadOptions,
@@ -64,9 +65,10 @@ export async function fetchNftPages(
     }
     response = body;
     const record = body as { nfts?: unknown; marker?: unknown };
-    if (Array.isArray(record.nfts)) {
-      for (const nft of record.nfts) nfts.push(parseNftInput(nft));
+    if (!Array.isArray(record.nfts)) {
+      throw new Error("Bithomp response is missing NFTs");
     }
+    for (const nft of record.nfts) nfts.push(parseNftInput(nft));
 
     if (typeof record.marker !== "string" || record.marker === "") {
       return { nfts, response: mergeNftResponse(response, nfts) };
@@ -110,14 +112,15 @@ async function fetchAirdropTransactions(
     };
     if (marker !== undefined) request.marker = marker;
     const response = await readOnlyRequest(client, request, options);
-    pages.push(response);
-    const batch = response.result.transactions;
+    const result = ledgerResult(response, "account_tx");
+    pages.push({ result });
+    const batch = result.transactions;
     if (!Array.isArray(batch)) {
       throw new Error("account_tx response is missing transactions");
     }
     transactions.push(...batch);
 
-    const next = response.result.marker;
+    const next = result.marker;
     if (next === undefined || next === null || next === "") {
       return { transactions, pages };
     }

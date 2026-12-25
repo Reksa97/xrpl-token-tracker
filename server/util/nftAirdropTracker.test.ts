@@ -63,6 +63,16 @@ describe("NFT collection pages", () => {
       fetchNftPages("rIssuer", 33, "secret-token", objectless, { sleep: async () => undefined }),
     ).rejects.toThrow(/not a JSON object/);
 
+    const missingNfts = async () => jsonResponse({ marker: "" });
+    await expect(
+      fetchNftPages("rIssuer", 33, "secret-token", missingNfts, { sleep: async () => undefined }),
+    ).rejects.toThrow(/missing NFTs/);
+
+    const listedNfts = async () => jsonResponse({ nfts: "nope" });
+    await expect(
+      fetchNftPages("rIssuer", 33, "secret-token", listedNfts, { sleep: async () => undefined }),
+    ).rejects.toThrow(/missing NFTs/);
+
     let repeated = 0;
     const sameMarker = async () => {
       repeated += 1;
@@ -76,7 +86,7 @@ describe("NFT collection pages", () => {
     let pages = 0;
     const forever = async () => {
       pages += 1;
-      return jsonResponse({ nfts: "nope", marker: `m${pages}` });
+      return jsonResponse({ nfts: [], marker: `m${pages}` });
     };
     await expect(
       fetchNftPages("rIssuer", 33, "secret-token", forever, {
@@ -193,6 +203,18 @@ describe("NFT collection pages", () => {
       },
     };
     await expect(processNFT({ ...base, client: missing })).rejects.toThrow(/missing transactions/);
+
+    const empty: LedgerClient = {
+      request: async (request) => {
+        if (request.command === "ledger") {
+          return { result: { ledger_index: 10, ledger: { close_time: closeTime } } };
+        }
+        return { result: undefined as unknown as Record<string, unknown> };
+      },
+    };
+    await expect(processNFT({ ...base, client: empty })).rejects.toThrow(
+      /account_tx response is empty/,
+    );
 
     const repeated: LedgerClient = {
       request: async (request) => {
